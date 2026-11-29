@@ -27,6 +27,9 @@ public actor GitHistory {
         FileManager.default.fileExists(atPath: root.appendingPathComponent(".obsidian/plugins/obsidian-git").path)
     }
 
+    /// Auto-commits are local snapshots; signing each one would be slow and may prompt for a passphrase.
+    static let noSign = ["-c", "commit.gpgsign=false"]
+
     static let gitignore = """
     .obsidian/workspace*.json
     .obsidian/cache
@@ -49,11 +52,20 @@ public actor GitHistory {
     @discardableResult
     public func commit(paths: [String]?, message: String) throws -> Bool {
         guard isRepo else { return false }
-        let scope = paths.map { ["--"] + $0 } ?? []
+        // Skip paths that are neither on disk nor tracked (e.g. a deleted file git never saw).
+        let existing = try paths.map { ps in
+            try ps.filter { p in
+                if FileManager.default.fileExists(atPath: root.appendingPathComponent(p).path) { return true }
+                let (_, out, _) = try Self.exec(gitPath, ["ls-files", "--", p], cwd: root)
+                return !out.isEmpty
+            }
+        }
+        if let existing, existing.isEmpty { return false }
+        let scope = existing.map { ["--"] + $0 } ?? []
         try run(["add", "-A"] + scope)
         let (status, _, _) = try Self.exec(gitPath, ["diff", "--cached", "--quiet"] + scope, cwd: root)
         guard status != 0 else { return false }
-        try run(identity() + ["commit", "-q", "-m", message] + scope)
+        try run(identity() + Self.noSign + ["commit", "-q", "-m", message] + scope)
         return true
     }
 
@@ -104,7 +116,7 @@ public actor GitHistory {
             let hasIdentity = (try? Self.exec(gitPath, ["config", "user.email"], cwd: root))
                 .map { $0.0 == 0 && !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
             let id = hasIdentity ? [] : ["-c", "user.name=Writer Harness", "-c", "user.email=writer-harness@localhost"]
-            _ = try? Self.exec(gitPath, id + ["commit", "-q", "-m", message], cwd: root)
+            _ = try? Self.exec(gitPath, id + Self.noSign + ["commit", "-q", "-m", message], cwd: root)
         }
     }
 

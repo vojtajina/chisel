@@ -16,7 +16,6 @@ final class AppModel {
     var artifact: Artifact = .post
     var showItems = false
     var selectedItemId: String?
-    var showNewPost = false
     var askGitInit = false
     /// Unsent reply text per thread (item id).
     var drafts: [String: String] = [:]
@@ -34,7 +33,7 @@ final class AppModel {
         claudePath = defaults.string(forKey: "claudePath") ?? ClaudeRunner.locateClaude()
         claudeModel = defaults.string(forKey: "claudeModel") ?? ""
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.git?.commitAllSync(message: "sync: external edits") }
+            MainActor.assumeIsolated { self?.git?.commitAllSync(message: "edits") }
         }
     }
 
@@ -44,17 +43,25 @@ final class AppModel {
 
     var runner: ClaudeRunner { ClaudeRunner(claudePath: claudePath, model: claudeModel.isEmpty ? nil : claudeModel) }
 
-    var personas: [String] { store?.listPersonas() ?? [] }
 
     // MARK: Lifecycle
 
     func start() {
         guard !started, let store else { return }
         started = true
+        store.ensureContextFiles()
         setUpHistory(store)
         watcher = FileWatcher(path: store.root.path) { [weak self] paths in
             MainActor.assumeIsolated { self?.filesChanged(paths) }
         }
+        // Snapshot outside edits first, so opening (which may migrate files) gets its own commits.
+        Task {
+            if let git { _ = try? await git.commit(paths: nil, message: "edits") }
+            openInitialPost(store)
+        }
+    }
+
+    private func openInitialPost(_ store: VaultStore) {
         if let last = defaults.string(forKey: "lastPost"),
            store.isPostFolder(URL(fileURLWithPath: last)) {
             open(URL(fileURLWithPath: last))
@@ -89,7 +96,6 @@ final class AppModel {
         let g = GitHistory(root: store.root)
         if g.isRepo {
             git = g
-            Task { _ = try? await g.commit(paths: nil, message: "sync: external edits") }
             if g.hasObsidianGitPlugin {
                 notice = "The obsidian-git plugin is installed. It will double-commit alongside Writer; consider disabling its auto-commit."
             }
@@ -133,7 +139,7 @@ final class AppModel {
         externalCommit = Task {
             try? await Task.sleep(for: .seconds(60))
             guard !Task.isCancelled else { return }
-            _ = try? await git.commit(paths: nil, message: "sync: external edits")
+            _ = try? await git.commit(paths: nil, message: "edits")
         }
     }
 
@@ -145,6 +151,8 @@ final class AppModel {
             notice = "That folder doesn't look like a post (no post.md)."
             return
         }
+        if let doc, doc.paths.folder == PostPaths(folder: folder).folder { return }
+        discardIfPristine()
         let d = PostDocument(paths: PostPaths(folder: folder), store: store, git: git, runner: runner)
         d.onNewItems = { [weak self] a in
             guard let self else { return }
@@ -157,19 +165,26 @@ final class AppModel {
         defaults.set(folder.path, forKey: "lastPost")
     }
 
-    func newPost(name: String, persona: String) {
+    /// Creates an empty post and opens its Post tab ready for typing. Uses the current post's audience.
+    /// Not committed until something is written, so abandoned posts leave no trace.
+    func newPost() {
         guard let store else { return }
+        if let doc, doc.isPristine { artifact = .post; return }  // already on a blank one
         do {
-            let paths = try store.createPost(name: name, persona: persona)
+            let paths = try store.createPost()
             open(paths.folder)
-            if let git {
-                let rel = [paths.url(.post), paths.meta, paths.items].map(store.relativePath)
-                Task { _ = try? await git.commit(paths: rel, message: "new post: \(paths.name)") }
-            }
         } catch {
             notice = "Couldn't create post: \(error.localizedDescription)"
         }
     }
+
+    /// Deletes the open post if nothing was ever written or asked in it.
+    private func discardIfPristine() {
+        guard let doc, doc.isPristine else { return }
+        try? FileManager.default.removeItem(at: doc.paths.folder)
+        self.doc = nil
+    }
+
 
     func showOpenPanel() {
         guard let store else { return }
@@ -195,6 +210,7 @@ final class AppModel {
     func run(_ action: AIAction) {
         guard let doc, action.applies(to: artifact) else { return }
         let a = artifact
+        showItems = true  // results land in the side panel; open it right away
         Task { await doc.run(action, on: a) }
     }
 

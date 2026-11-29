@@ -46,6 +46,29 @@ func tempDir() -> URL {
     }
 }
 
+@Suite struct TitleTests {
+    @Test func extract() {
+        #expect(PostTitle.extract("\n# Hello world\n\nBody") == "Hello world")
+        #expect(PostTitle.extract("## Not h1\n") == nil)
+        #expect(PostTitle.extract("Body first\n# Later") == nil)
+        #expect(PostTitle.extract("") == nil)
+    }
+
+    @Test func setReplacesOrInserts() {
+        #expect(PostTitle.set("New", in: "# Old\n\nBody\n") == "# New\n\nBody\n")
+        #expect(PostTitle.set("New", in: "Body\n") == "# New\n\nBody\n")
+        #expect(PostTitle.set("\"Quoted\"", in: "") == "# Quoted\n")
+        #expect(PostTitle.set("# Hashed", in: "## Section\ntext") == "# Hashed\n\n## Section\ntext\n")
+    }
+
+    @Test func legacyArtifactNamesDecode() throws {
+        let json = #"["title","nostr","post","blurb","core"]"#
+        let a = try JSONCoding.decoder.decode([Artifact].self, from: Data(json.utf8))
+        #expect(a == [.post, .blurb, .post, .blurb, .core])
+        #expect(Artifact.allCases == [.core, .outline, .post, .blurb])
+    }
+}
+
 @Suite struct ModelTests {
     @Test func itemRoundTrip() throws {
         let item = Item(artifact: .post, kind: .edit, text: "tighten", before: "very very", after: "very",
@@ -66,14 +89,6 @@ func tempDir() -> URL {
         #expect(parsed.map(\.role) == [.author, .claude])
         #expect(parsed[0].date == d)
     }
-
-    @Test func markdownBlocks() {
-        let md = "# Title\n\nFirst para\nsame para.\n\n- a\n- b\n\n> quote\n\n```\ncode\n\nmore\n```\nLast"
-        let blocks = MarkdownBlock.parse(md)
-        #expect(blocks.map(\.kind) == [.heading(1), .paragraph, .list, .quote, .code, .paragraph])
-        #expect(blocks[0].display == "Title")
-        #expect(blocks[4].display == "code\n\nmore")
-    }
 }
 
 @Suite struct VaultStoreTests {
@@ -85,21 +100,57 @@ func tempDir() -> URL {
     @Test func createPostLayout() throws {
         let store = VaultStore(root: tempDir())
         let date = ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!
-        let p = try store.createPost(name: "Walking", persona: "general", date: date)
+        let p = try store.createPost(name: "Walking", date: date)
         #expect(p.name.hasSuffix("-walking"))
         #expect(FileManager.default.fileExists(atPath: p.url(.post).path))
         #expect(VaultStore.readJSON([Item].self, from: p.items) == [])
-        #expect(VaultStore.readJSON(PostMeta.self, from: p.meta)?.persona == "general")
-        let p2 = try store.createPost(name: "Walking", persona: "general", date: date)
+        #expect(VaultStore.readJSON(PostMeta.self, from: p.meta)?.stage == .idea)
+        let p2 = try store.createPost(name: "Walking", date: date)
         #expect(p2.folder != p.folder)
         #expect(store.isPostFolder(p.folder))
         #expect(store.relativePath(p.url(.post)) == "Writing/\(p.name)/post.md")
     }
 
-    @Test func seedsDefaultPersona() {
+    @Test func listsPostsNewestFirst() throws {
         let store = VaultStore(root: tempDir())
-        #expect(store.listPersonas() == ["general"])
-        #expect(store.personaText("general").contains("General readers"))
+        let old = try store.createPost(name: "Old")
+        try VaultStore.write("# Old one\n\nText", to: old.url(.post))
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)],
+                                              ofItemAtPath: old.url(.post).path)
+        let new = try store.createPost(name: "New")
+        store.ensureContextFiles()  // creates _context, which must not be listed
+        let posts = store.listPosts()
+        #expect(posts.map(\.folder) == [new.folder, old.folder])
+        #expect(posts.map(\.displayTitle) == [new.name, "Old one"])
+    }
+
+    @Test func contextFilesSeededAndTemplateCountsAsEmpty() throws {
+        let store = VaultStore(root: tempDir())
+        store.ensureContextFiles()
+        #expect(VaultStore.read(store.voiceURL).contains("## Voice & tone"))
+        #expect(store.voiceText() == "", "an untouched template is sent as empty")
+        #expect(store.audienceText().hasPrefix("# My audience\n\nCurious"))
+        #expect(!store.audienceText().contains("<!--"))
+
+        try VaultStore.write("# My voice\n<!-- hint -->\n## Tone\nDry, short sentences.\n", to: store.voiceURL)
+        #expect(store.voiceText() == "# My voice\n\n## Tone\nDry, short sentences.")
+
+        // Existing files are never overwritten.
+        store.ensureContextFiles()
+        #expect(store.voiceText().contains("Dry"))
+    }
+
+    @Test func legacyPersonaBecomesAudience() throws {
+        let store = VaultStore(root: tempDir())
+        try VaultStore.write("Bitcoiners and devs.", to: store.writingURL.appendingPathComponent("_personas/general.md"))
+        store.ensureContextFiles()
+        #expect(store.audienceText() == "Bitcoiners and devs.")
+    }
+
+    @Test func legacyMetaWithPersonaDecodes() throws {
+        let json = #"{"createdAt":"2026-11-28T12:00:00Z","persona":"general","stage":"drafting","updatedAt":"2026-11-28T12:00:00Z"}"#
+        let meta = try JSONCoding.decoder.decode(PostMeta.self, from: Data(json.utf8))
+        #expect(meta.stage == .drafting)
     }
 
     @Test func atomicWriteRead() throws {

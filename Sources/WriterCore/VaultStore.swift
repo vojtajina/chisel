@@ -15,6 +15,15 @@ public struct PostPaths: Sendable, Hashable {
     public var name: String { folder.lastPathComponent }
 }
 
+public struct PostSummary: Identifiable, Hashable, Sendable {
+    public var folder: URL
+    /// The post's `# H1`, if it has one.
+    public var title: String?
+    public var modified: Date
+    public var id: URL { folder }
+    public var displayTitle: String { title ?? folder.lastPathComponent }
+}
+
 /// Vault-level file operations. Everything is plain files so Obsidian can read and sync them.
 public struct VaultStore: Sendable {
     public let root: URL
@@ -47,12 +56,13 @@ public struct VaultStore: Sendable {
         return String(out.prefix(60))
     }
 
-    /// Creates `Writing/yyyy-MM-dd-slug/` with an empty post.md, meta.json and items.json.
-    public func createPost(name: String, persona: String, date: Date = Date()) throws -> PostPaths {
+    /// Creates `Writing/yyyy-MM-dd-slug/` (or `yyyy-MM-dd-HHmm/` when there's no name yet)
+    /// with an empty post.md, meta.json and items.json.
+    public func createPost(name: String = "", date: Date = Date()) throws -> PostPaths {
         let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
         df.locale = Locale(identifier: "en_US_POSIX")
         let slug = Self.slugify(name)
+        df.dateFormat = slug.isEmpty ? "yyyy-MM-dd-HHmm" : "yyyy-MM-dd"
         let base = df.string(from: date) + (slug.isEmpty ? "" : "-\(slug)")
         let fm = FileManager.default
         try fm.createDirectory(at: writingURL, withIntermediateDirectories: true)
@@ -65,9 +75,27 @@ public struct VaultStore: Sendable {
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         let paths = PostPaths(folder: folder)
         try Self.write("", to: paths.url(.post))
-        try Self.writeJSON(PostMeta(persona: persona, createdAt: date, updatedAt: date), to: paths.meta)
+        try Self.writeJSON(PostMeta(createdAt: date, updatedAt: date), to: paths.meta)
         try Self.writeJSON([Item](), to: paths.items)
         return paths
+    }
+
+    /// All posts in the Writing folder, most recently edited first.
+    public func listPosts() -> [PostSummary] {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: writingURL, includingPropertiesForKeys: nil)) ?? []
+        return folders
+            .filter { !$0.lastPathComponent.hasPrefix("_") && !$0.lastPathComponent.hasPrefix(".") && isPostFolder($0) }
+            .map { folder in
+                let paths = PostPaths(folder: folder)
+                // Latest change across the artifacts (any of them may be the one being worked on).
+                let modified = Artifact.allCases.compactMap {
+                    (try? paths.url($0).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                }.max() ?? .distantPast
+                let post = Self.read(paths.url(.post))
+                return PostSummary(folder: paths.folder, title: PostTitle.extract(post), modified: modified)
+            }
+            .sorted { $0.modified > $1.modified }
     }
 
     public func isPostFolder(_ url: URL) -> Bool {
@@ -76,37 +104,75 @@ public struct VaultStore: Sendable {
             || fm.fileExists(atPath: url.appendingPathComponent("meta.json").path)
     }
 
-    // MARK: Personas
+    // MARK: Writer context
 
-    public static let defaultPersonaName = "general"
-    static let defaultPersonaText = """
-    # General readers
+    /// Fixed, vault-wide context Claude gets on every call. Edited in Obsidian.
+    public var contextURL: URL { writingURL.appendingPathComponent("_context", isDirectory: true) }
+    public var voiceURL: URL { contextURL.appendingPathComponent("voice.md") }
+    public var audienceURL: URL { contextURL.appendingPathComponent("audience.md") }
+
+    static let voiceTemplate = """
+    # My voice
+
+    <!-- Writer sends this file to Claude with every request (feedback, ideas, titles, polish…).
+    Fill in whatever helps; delete these hints. Text inside HTML comments like this is ignored. -->
+
+    ## Who I am
+    <!-- Background, what you do, what you know well, why you write. -->
+
+    ## Voice & tone
+    <!-- e.g. plain, direct, a bit dry; short sentences; first person; no hype. -->
+
+    ## What I care about
+    <!-- Values and recurring themes. What a piece of mine should leave the reader with. -->
+
+    ## Do / don't
+    <!-- e.g. Do use concrete examples. Don't moralize, don't use corporate jargon, never "delve". -->
+
+    ## Writing I like
+    <!-- Authors, posts, or a paragraph of your own that sounds like you. -->
+
+    """
+
+    static let audienceTemplate = """
+    # My audience
+
+    <!-- Who you write for. Writer sends this to Claude with every request.
+    Text inside HTML comments like this is ignored. -->
 
     Curious, smart non-specialists who read blogs and Nostr long-form in their spare time.
     They value a clear point, concrete examples, and an honest personal voice. They skim,
     so the opening has to earn their attention. Avoid jargon unless it's explained.
+
     """
 
-    /// Persona names (file names without .md), seeding a default if none exist.
-    public func listPersonas() -> [String] {
+    /// Creates voice.md and audience.md if missing (audience from an old `_personas/general.md` if present).
+    public func ensureContextFiles() {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: personasURL.path) {
-            try? fm.createDirectory(at: personasURL, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: voiceURL.path) {
+            try? Self.write(Self.voiceTemplate, to: voiceURL)
         }
-        var names = ((try? fm.contentsOfDirectory(atPath: personasURL.path)) ?? [])
-            .filter { $0.hasSuffix(".md") }
-            .map { String($0.dropLast(3)) }
-            .sorted()
-        if names.isEmpty {
-            try? Self.write(Self.defaultPersonaText, to: personaURL(Self.defaultPersonaName))
-            names = [Self.defaultPersonaName]
+        if !fm.fileExists(atPath: audienceURL.path) {
+            let legacy = writingURL.appendingPathComponent("_personas/general.md")
+            let old = Self.read(legacy)
+            try? Self.write(old.isEmpty ? Self.audienceTemplate : old, to: audienceURL)
         }
-        return names
     }
 
-    public func personaURL(_ name: String) -> URL { personasURL.appendingPathComponent("\(name).md") }
+    /// The author's voice/values, with template hints (HTML comments) stripped.
+    public func voiceText() -> String { Self.stripComments(Self.read(voiceURL)) }
+    public func audienceText() -> String { Self.stripComments(Self.read(audienceURL)) }
 
-    public func personaText(_ name: String) -> String { Self.read(personaURL(name)) }
+    /// Removes `<!-- … -->` hints. An untouched template (only headings left) counts as empty.
+    static func stripComments(_ s: String) -> String {
+        let text = s.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let onlyHeadings = text.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .allSatisfy { $0.isEmpty || $0.hasPrefix("#") }
+        return onlyHeadings ? "" : text
+    }
 
     // MARK: IO helpers
 

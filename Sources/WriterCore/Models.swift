@@ -1,35 +1,78 @@
 import Foundation
 
-/// The five things a post is made of. Each lives in its own markdown file.
+/// The parts of a piece, in tab order. Each lives in its own markdown file.
+/// The title is not separate: it's the `# H1` on the first line of post.md.
 public enum Artifact: String, Codable, CaseIterable, Identifiable, Sendable {
-    case post, core, outline, title, nostr
+    case core, outline, post, blurb
 
     public var id: String { rawValue }
     public var fileName: String { "\(rawValue).md" }
 
     public var label: String {
         switch self {
-        case .post: "Post"
         case .core: "Core"
         case .outline: "Outline"
-        case .title: "Title"
-        case .nostr: "Nostr"
+        case .post: "Post"
+        case .blurb: "Blurb"
         }
     }
 
     public var longLabel: String {
         switch self {
-        case .post: "post"
         case .core: "core message"
         case .outline: "outline"
-        case .title: "title"
-        case .nostr: "Nostr announcement"
+        case .post: "post"
+        case .blurb: "blurb"
         }
+    }
+
+    /// Accepts the pre-merge names too ("title" now lives in post, "nostr" became blurb).
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "title": self = .post
+        case "nostr": self = .blurb
+        default:
+            guard let a = Artifact(rawValue: raw) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown artifact \(raw)"))
+            }
+            self = a
+        }
+    }
+}
+
+/// The post's title is its first-line `# heading`.
+public enum PostTitle {
+    /// The H1 text if the first non-blank line is a `# ` heading.
+    public static func extract(_ post: String) -> String? {
+        guard let line = post.split(separator: "\n", omittingEmptySubsequences: false)
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.hasPrefix("# ") else { return nil }
+        let title = t.dropFirst(2).trimmingCharacters(in: .whitespaces)
+        return title.isEmpty ? nil : title
+    }
+
+    /// Replaces the leading H1, or inserts one above the text.
+    public static func set(_ title: String, in post: String) -> String {
+        let clean = title.split(separator: "\n").first.map { String($0) }?
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces)) ?? ""
+        var lines = post.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let i = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+           lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("# ") {
+            lines[i] = "# \(clean)"
+            return lines.joined(separator: "\n")
+        }
+        let body = post.trimmingCharacters(in: .newlines)
+        return body.isEmpty ? "# \(clean)\n" : "# \(clean)\n\n\(body)\n"
     }
 }
 
 public enum ItemKind: String, Codable, Sendable {
     case feedback, idea, edit
+    /// A title candidate for the post; accepting it sets the post's `# H1`.
+    case title
 }
 
 public enum ItemStatus: String, Codable, Sendable {
@@ -103,11 +146,12 @@ public enum Stage: String, Codable, CaseIterable, Sendable {
 
 public struct PostMeta: Codable, Hashable, Sendable {
     public var stage: Stage
-    public var persona: String
+    /// Legacy (per-post audience persona); no longer used.
+    public var persona: String?
     public var createdAt: Date
     public var updatedAt: Date
 
-    public init(stage: Stage = .idea, persona: String, createdAt: Date = Date(), updatedAt: Date = Date()) {
+    public init(stage: Stage = .idea, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.stage = stage
         self.persona = persona
         self.createdAt = createdAt

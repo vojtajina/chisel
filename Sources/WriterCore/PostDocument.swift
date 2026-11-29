@@ -27,8 +27,45 @@ public final class PostDocument {
         self.git = git
         self.runner = runner
         self.meta = VaultStore.readJSON(PostMeta.self, from: paths.meta)
-            ?? PostMeta(persona: store.listPersonas().first ?? VaultStore.defaultPersonaName)
+            ?? PostMeta()
+        let migrated = Self.migrateLegacyFiles(paths)
         reload()
+        if !migrated.isEmpty {
+            // Re-save items so legacy artifact names ("title", "nostr") are rewritten.
+            save(message: "migrate: title into post.md, nostr.md → blurb.md",
+                 extra: migrated + [paths.folder.appendingPathComponent("title.md"), paths.folder.appendingPathComponent("nostr.md")])
+        }
+    }
+
+    /// Older posts had title.md and nostr.md. Folds the title into post.md's H1 and renames nostr.md.
+    /// Returns the files it changed.
+    static func migrateLegacyFiles(_ paths: PostPaths) -> [URL] {
+        let fm = FileManager.default
+        var changed: [URL] = []
+        let titleURL = paths.folder.appendingPathComponent("title.md")
+        if fm.fileExists(atPath: titleURL.path) {
+            let title = VaultStore.read(titleURL).trimmingCharacters(in: .whitespacesAndNewlines)
+            let post = VaultStore.read(paths.url(.post))
+            if !title.isEmpty, PostTitle.extract(post) == nil {
+                try? VaultStore.write(PostTitle.set(title, in: post), to: paths.url(.post))
+                changed.append(paths.url(.post))
+            }
+            try? fm.removeItem(at: titleURL)
+            changed.append(titleURL)
+        }
+        let nostrURL = paths.folder.appendingPathComponent("nostr.md")
+        if fm.fileExists(atPath: nostrURL.path) {
+            if fm.fileExists(atPath: paths.url(.blurb).path) {
+                if VaultStore.read(paths.url(.blurb)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    try? fm.removeItem(at: paths.url(.blurb))
+                    try? fm.moveItem(at: nostrURL, to: paths.url(.blurb))
+                }
+            } else {
+                try? fm.moveItem(at: nostrURL, to: paths.url(.blurb))
+            }
+            changed.append(paths.url(.blurb))
+        }
+        return changed
     }
 
     // MARK: Loading
@@ -64,14 +101,19 @@ public final class PostDocument {
     // MARK: Queries
 
     public var displayTitle: String {
-        let t = texts[.title, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.isEmpty ? paths.name : String(t.split(separator: "\n").first ?? "")
+        PostTitle.extract(texts[.post, default: ""]) ?? paths.name
     }
 
     public func text(_ a: Artifact) -> String { texts[a, default: ""] }
 
     public func isEmpty(_ a: Artifact) -> Bool {
         texts[a, default: ""].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Nothing written and nothing asked yet: safe to discard.
+    public var isPristine: Bool {
+        Artifact.allCases.allSatisfy(isEmpty) && notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && items.isEmpty
     }
 
     public func item(_ id: String) -> Item? { items.first { $0.id == id } }
@@ -108,6 +150,14 @@ public final class PostDocument {
         case .feedback:
             item.status = .todo
             message = "\(item.artifact.rawValue): todo \(Self.short(item.text))"
+        case .title:
+            do {
+                try writeText(PostTitle.set(item.text, in: text(.post)), to: .post)
+            } catch { lastError = error.localizedDescription; return }
+            item.status = .done
+            touched.append(.post)
+            message = "post: title \(Self.short(item.text))"
+            resolveParent(of: item)
         case .idea:
             if item.parentId != nil || item.artifact == .post {
                 // Inside a thread, picking an option continues the conversation; a post angle is a todo.
@@ -136,16 +186,20 @@ public final class PostDocument {
                 save(message: "items: stale edit")
                 return
             }
-            // An accepted change resolves the feedback it was discussed under.
-            if let pid = item.parentId, let pidx = items.firstIndex(where: { $0.id == pid }),
-               items[pidx].status == .todo || items[pidx].status == .open {
-                items[pidx].status = .done
-                items[pidx].resolvedAt = Date()
-            }
+            resolveParent(of: item)
         }
         item.resolvedAt = item.status == .done ? Date() : nil
         items[idx] = item
         save(message: message, artifacts: touched)
+    }
+
+    /// An accepted change resolves the feedback it was discussed under.
+    private func resolveParent(of item: Item) {
+        if let pid = item.parentId, let pidx = items.firstIndex(where: { $0.id == pid }),
+           items[pidx].status == .todo || items[pidx].status == .open {
+            items[pidx].status = .done
+            items[pidx].resolvedAt = Date()
+        }
     }
 
     public func reject(_ id: String, reason: String?) {
@@ -178,11 +232,6 @@ public final class PostDocument {
 
     // MARK: Meta
 
-    public func setPersona(_ name: String) {
-        meta.persona = name
-        save(message: "meta: persona \(name)")
-    }
-
     public func setStage(_ stage: Stage) {
         meta.stage = stage
         save(message: "meta: stage \(stage.rawValue)")
@@ -191,8 +240,8 @@ public final class PostDocument {
     // MARK: Claude
 
     public func context() -> PostContext {
-        PostContext(texts: texts, notes: notes, personaName: meta.persona,
-                    personaText: store.personaText(meta.persona), items: items)
+        PostContext(texts: texts, notes: notes, voice: store.voiceText(),
+                    audience: store.audienceText(), items: items)
     }
 
     public func run(_ action: AIAction, on artifact: Artifact) async {
@@ -220,9 +269,13 @@ public final class PostDocument {
     /// Turns Claude's proposals into items, dropping malformed edits and flagging ones that don't apply.
     func makeItems(_ proposed: [ProposedItem], defaultArtifact: Artifact, parentId: String?) -> [Item] {
         proposed.compactMap { p in
-            let artifact = p.artifact ?? defaultArtifact
+            let artifact = p.kind == .title ? .post : (p.artifact ?? defaultArtifact)
             var item = Item(artifact: artifact, kind: p.kind, text: p.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             anchor: p.anchor?.isEmpty == true ? nil : p.anchor, parentId: parentId)
+            if p.kind == .title {
+                item.text = item.text.trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces))
+                item.anchor = nil
+            }
             if p.kind == .edit {
                 guard let after = p.after else { return nil }
                 let before = p.before ?? ""
@@ -351,6 +404,18 @@ public final class PostDocument {
     }
 
     // MARK: Writing
+
+    /// Saves text typed in the app's editor. Not committed here: typing is batched into the
+    /// debounced "edits" commit like changes made in Obsidian.
+    public func setText(_ text: String, for a: Artifact) {
+        guard text != texts[a, default: ""] else { return }
+        do {
+            try writeText(text, to: a)
+            revalidateEdits()
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
 
     private func writeText(_ text: String, to a: Artifact) throws {
         try VaultStore.write(text, to: paths.url(a))

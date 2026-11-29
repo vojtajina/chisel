@@ -33,7 +33,7 @@ struct AppCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Post…") { model.showNewPost = true }
+            Button("New Post") { model.newPost() }
                 .keyboardShortcut("n")
             Button("Open Post…") { model.showOpenPanel() }
                 .keyboardShortcut("o")
@@ -48,22 +48,24 @@ struct AppCommands: Commands {
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             Button("Ideas / Suggest") { model.run(.ideas) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+            Button("Suggest Titles") {
+                model.artifact = .post
+                model.run(.titles)
+            }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Polish") { model.run(.polish) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Divider()
-            Button("Edit in Obsidian") { model.openInObsidian() }
-                .keyboardShortcut("e")
+            Button("Open in Obsidian") { model.openInObsidian() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Show Items") { model.showItems.toggle() }
                 .keyboardShortcut("i")
             Divider()
-            Menu("Persona") {
-                ForEach(model.personas, id: \.self) { p in
-                    Button(p) { model.doc?.setPersona(p) }
-                }
-                Divider()
-                Button("Edit Personas in Obsidian") {
-                    if let s = model.store { model.openInObsidian(s.personaURL(model.doc?.meta.persona ?? VaultStore.defaultPersonaName)) }
-                }
+            Button("Edit My Voice in Obsidian") {
+                if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.voiceURL) }
+            }
+            Button("Edit Audience in Obsidian") {
+                if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.audienceURL) }
             }
             Menu("Stage") {
                 ForEach(Stage.allCases, id: \.self) { s in

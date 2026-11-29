@@ -43,7 +43,9 @@ struct ItemsDrawer: View {
                 .padding(.bottom, 10)
             }
 
-            if shown.isEmpty {
+            if shown.isEmpty && doc.isBusy(artifact) {
+                Spacer()
+            } else if shown.isEmpty {
                 Spacer()
                 Text(emptyMessage)
                     .font(.callout)
@@ -72,6 +74,9 @@ struct ItemsDrawer: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .onChange(of: doc.isBusy(artifact)) { _, busy in
+            if busy { filter = .open }  // a new run's results show up under Open
+        }
     }
 
     private var emptyMessage: String {
@@ -98,6 +103,7 @@ struct ItemRow: View {
         case .feedback: "text.bubble"
         case .idea: "lightbulb"
         case .edit: "pencil"
+        case .title: "textformat"
         }
     }
 
@@ -106,6 +112,7 @@ struct ItemRow: View {
         case .feedback: "Accept"
         case .idea: nested || item.artifact == .post ? "Pick" : "Use"
         case .edit: "Apply"
+        case .title: "Use"
         }
     }
 
@@ -230,27 +237,5 @@ struct ItemRow: View {
         doc.reject(item.id, reason: reason)
         rejecting = false
         reason = ""
-    }
-}
-
-struct DiffText: View {
-    let before: String
-    let after: String
-
-    var body: some View {
-        var out = AttributedString()
-        for op in DiffEngine.wordDiff(before, after) {
-            var piece = AttributedString(op.text)
-            switch op {
-            case .same: piece.foregroundColor = .secondary
-            case .removed:
-                piece.strikethroughStyle = .single
-                piece.foregroundColor = .red.opacity(0.8)
-            case .added:
-                piece.backgroundColor = .green.opacity(0.2)
-            }
-            out += piece
-        }
-        return Text(out).textSelection(.enabled)
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 
 public enum AIAction: String, CaseIterable, Sendable {
-    case feedback, ideas, polish
+    case feedback, ideas, titles, polish
 
     public func label(for artifact: Artifact) -> String {
         switch (self, artifact) {
@@ -9,14 +9,14 @@ public enum AIAction: String, CaseIterable, Sendable {
         case (.ideas, .post): "Ideas & angles"
         case (.ideas, .core): "Suggest core message"
         case (.ideas, .outline): "Suggest outline"
-        case (.ideas, .title): "Suggest titles"
-        case (.ideas, .nostr): "Suggest announcement"
+        case (.ideas, .blurb): "Suggest blurb"
+        case (.titles, _): "Suggest titles"
         case (.polish, _): "Polish"
         }
     }
 
     public func applies(to artifact: Artifact) -> Bool {
-        self != .polish || artifact != .title
+        self != .titles || artifact == .post
     }
 }
 
@@ -24,15 +24,17 @@ public enum AIAction: String, CaseIterable, Sendable {
 public struct PostContext: Sendable {
     public var texts: [Artifact: String]
     public var notes: String
-    public var personaName: String
-    public var personaText: String
+    /// The author's voice, style and values (voice.md).
+    public var voice: String
+    /// Who the writing is for (audience.md).
+    public var audience: String
     public var items: [Item]
 
-    public init(texts: [Artifact: String], notes: String, personaName: String, personaText: String, items: [Item]) {
+    public init(texts: [Artifact: String], notes: String, voice: String, audience: String, items: [Item]) {
         self.texts = texts
         self.notes = notes
-        self.personaName = personaName
-        self.personaText = personaText
+        self.voice = voice
+        self.audience = audience
         self.items = items
     }
 }
@@ -42,8 +44,8 @@ public enum Prompts {
 
     static let itemSchema = """
     {"type":"object","properties":{\
-    "kind":{"type":"string","enum":["feedback","idea","edit"]},\
-    "artifact":{"type":"string","enum":["post","core","outline","title","nostr"]},\
+    "kind":{"type":"string","enum":["feedback","idea","edit","title"]},\
+    "artifact":{"type":"string","enum":["core","outline","post","blurb"]},\
     "text":{"type":"string"},"anchor":{"type":"string"},\
     "before":{"type":"string"},"after":{"type":"string"}},\
     "required":["kind","text"]}
@@ -67,19 +69,31 @@ public enum Prompts {
         their style and their ideas, be direct and specific, and prefer a few high-value points over many \
         trivial ones. Don't flatter.
 
-        Intended audience for this piece (persona "\(ctx.personaName)"):
-        <persona>
-        \(ctx.personaText.trimmingCharacters(in: .whitespacesAndNewlines))
-        </persona>
+        <author_voice>
+        \(ctx.voice.isEmpty ? "(not described yet)" : ctx.voice)
+        </author_voice>
 
-        A piece consists of artifacts: post (the actual text), core (its core message), outline, \
-        title, and nostr (a short announcement / hook for Nostr). Some may be empty.
+        <audience>
+        \(ctx.audience.isEmpty ? "(not described yet)" : ctx.audience)
+        </audience>
+
+        Use these throughout. Anything you write for the author (ideas, titles, blurbs, edits) must sound \
+        like them and respect their values and do/don't rules. When giving feedback, judge the piece \
+        against this audience, and point out where it drifts from the author's own voice or values. \
+        Never push the author toward a generic voice.
+
+        A piece consists of artifacts: core (its core message), outline, post (the actual text; \
+        its first-line "# heading" is the title), and blurb (a short announcement / hook for \
+        social media such as Nostr or X). Some may be empty.
 
         You answer with structured items. Item kinds:
         - feedback: a point for the author to consider. Optional "anchor": a short exact quote, copied \
         character-for-character from the target artifact, that the point refers to.
-        - idea: an option for the author to pick (a title, hook, angle, outline, core message…). "text" \
-        is the complete option itself, ready to use, with no preamble.
+        - idea: an option for the author to pick (a hook, angle, outline, core message, blurb…). "text" \
+        is the complete option itself, ready to use, with no preamble. Never use an idea item for \
+        commentary or caveats; if you have a concern, make it a separate feedback item.
+        - title: a title candidate for the post (artifact "post"). "text" is just the title: no "#", \
+        no quotes.
         - edit: a concrete change. "before" is an exact verbatim substring of the target artifact that \
         occurs exactly once (as short as possible while unique, never spanning paragraphs); "after" is \
         its replacement; "text" is a one-line rationale. For an empty artifact use before = "".
@@ -133,7 +147,7 @@ public enum Prompts {
             Give feedback on the post. The first item must be your overall verdict: is there something \
             here worth posting for this audience, and what is the core message as you read it (or the \
             strongest candidate if it's not clear yet)? Then the most important points about the argument, \
-            structure, clarity, opening, and audience fit. 3–8 feedback items targeting "post"; no edits.
+            structure, clarity, title (if there is one), opening, and audience fit. 3–8 feedback items targeting "post"; no edits.
             """
         case (.feedback, _):
             return """
@@ -155,16 +169,16 @@ public enum Prompts {
             Propose 2–3 alternative outlines as markdown bullet lists, each following a different \
             structure, using the author's material. Idea items targeting "outline".
             """
-        case (.ideas, .title):
+        case (.titles, _):
             return """
-            Propose 6–8 title options in varied styles (plain, provocative, question, playful). No \
-            clickbait clichés, no quotes around the title. Idea items targeting "title".
+            Propose 6–8 title options for the post in varied styles (plain, provocative, question, \
+            playful), true to its core message. No clickbait clichés. Items of kind "title" targeting "post".
             """
-        case (.ideas, .nostr):
+        case (.ideas, .blurb):
             return """
-            Propose 4–6 Nostr announcement posts for this piece: a strong hook, under 280 characters, \
-            in the author's voice, ending with the placeholder [link]. At most one hashtag. Idea items \
-            targeting "nostr".
+            Propose 4–6 blurbs announcing this piece on social media (Nostr, X, etc.): a strong hook, \
+            under 280 characters, in the author's voice, ending with the placeholder [link]. At most one \
+            hashtag. Idea items targeting "blurb".
             """
         case (.polish, _):
             return """
@@ -183,7 +197,7 @@ public enum Prompts {
 
     static let threadRules = """
     Reply conversationally in "reply" (concise; it's a chat). If the author asks for options, return \
-    them as idea items. When proposing a concrete change to the text, return it as edit items whose \
+    them as idea items (title options as title items). When proposing a concrete change to the text, return it as edit items whose \
     "before" matches the current text exactly. Otherwise return no items.
     """
 

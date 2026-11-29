@@ -8,17 +8,38 @@ struct PostView: View {
 
     var body: some View {
         @Bindable var model = model
-        ArtifactView(doc: doc, artifact: model.artifact)
-            .inspector(isPresented: $model.showItems) {
+        // A plain side panel rather than .inspector: the inspector takes over the toolbar's trailing
+        // area, which would move the action buttons above the panel.
+        HStack(spacing: 0) {
+            ArtifactView(doc: doc, artifact: model.artifact)
+            if model.showItems {
+                Divider()
                 ItemsDrawer(doc: doc, artifact: model.artifact)
-                    .inspectorColumnWidth(min: 300, ideal: 360, max: 560)
+                    .frame(width: 360)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .transition(.move(edge: .trailing))
             }
+        }
+        .animation(.snappy(duration: 0.25), value: model.showItems)
             .navigationTitle(doc.displayTitle)
+            .toolbar(removing: .title)  // replaced by the clickable post switcher
             .toolbar {
+                ToolbarItemGroup(placement: .navigation) {
+                    Button { model.newPost() } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .help("New Post (⌘N)")
+                    PostSwitcher(doc: doc)
+                }
                 ToolbarItem(placement: .principal) {
                     ArtifactTabs(doc: doc)
                 }
                 ToolbarItemGroup(placement: .primaryAction) {
+                    Button { model.openInObsidian() } label: {
+                        Image(systemName: "arrow.up.forward.app")
+                    }
+                    .help("Open in Obsidian (⇧⌘E)")
+
                     Button { showHistory.toggle() } label: {
                         Image(systemName: "clock.arrow.circlepath")
                     }
@@ -65,23 +86,174 @@ struct ArtifactTabs: View {
     let doc: PostDocument
 
     var body: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 2) {
             ForEach(Artifact.allCases) { a in
-                let selected = model.artifact == a
-                Button { model.artifact = a } label: {
-                    Text(a.label)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? .primary : (doc.isEmpty(a) ? .tertiary : .secondary))
-                        .overlay(alignment: .topTrailing) {
-                            if doc.activeCount(a) > 0 {
-                                Circle().fill(Color.orange).frame(width: 5, height: 5).offset(x: 6, y: 0)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                TabButton(doc: doc, artifact: a)
             }
         }
-        .padding(.horizontal, 8)
+    }
+}
+
+private struct TabButton: View {
+    @Environment(AppModel.self) private var model
+    let doc: PostDocument
+    let artifact: Artifact
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = model.artifact == artifact
+        Button { model.artifact = artifact } label: {
+            Text(artifact.label)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? .primary : (doc.isEmpty(artifact) ? .tertiary : .secondary))
+                .overlay(alignment: .topTrailing) {
+                    if doc.activeCount(artifact) > 0 {
+                        Circle().fill(Color.orange).frame(width: 5, height: 5).offset(x: 6, y: 0)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.primary.opacity(hovering ? 0.08 : 0)))
+                .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+/// The post title in the toolbar; click it to switch to another post.
+struct PostSwitcher: View {
+    @Environment(AppModel.self) private var model
+    let doc: PostDocument
+    @State private var open = false
+    @State private var hovering = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 5) {
+                Text(doc.displayTitle)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.primary.opacity(hovering || open ? 0.08 : 0)))
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help("Switch post")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            PostPicker(
+                current: doc.paths.folder,
+                onPick: { folder in open = false; model.open(folder) },
+                onNew: { open = false; model.newPost() },
+                onOpenFolder: {
+                    open = false
+                    DispatchQueue.main.async { model.showOpenPanel() }
+                })
+        }
+    }
+}
+
+struct PostPicker: View {
+    @Environment(AppModel.self) private var model
+    let current: URL
+    let onPick: (URL) -> Void
+    let onNew: () -> Void
+    let onOpenFolder: () -> Void
+    @State private var query = ""
+    @State private var posts: [PostSummary] = []
+    @State private var highlighted: URL?
+    @FocusState private var searchFocused: Bool
+
+    private var filtered: [PostSummary] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return posts }
+        return posts.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(q) || $0.folder.lastPathComponent.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TextField("Search posts", text: $query)
+                .textFieldStyle(.roundedBorder)
+                .focused($searchFocused)
+                .padding(10)
+                .onSubmit { if let first = filtered.first { onPick(first.folder) } }
+            Divider()
+            if filtered.isEmpty {
+                Text(posts.isEmpty ? "No posts yet" : "No matches")
+                    .foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(filtered) { post in
+                            row(post)
+                        }
+                    }
+                    .padding(6)
+                }
+                .frame(maxHeight: 420)
+            }
+            Divider()
+            HStack {
+                Button("New Post", action: onNew)
+                Spacer()
+                Button("Open Folder…", action: onOpenFolder)
+            }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .frame(width: 380)
+        .onAppear {
+            posts = model.store?.listPosts() ?? []
+            searchFocused = true
+        }
+    }
+
+    private func row(_ post: PostSummary) -> some View {
+        let isCurrent = post.folder == current
+        return Button { onPick(post.folder) } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(post.displayTitle)
+                        .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+                        .foregroundStyle(post.title == nil ? .secondary : .primary)
+                        .lineLimit(1)
+                    Text(post.modified.formatted(.relative(presentation: .named)))
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 8)
+                if isCurrent {
+                    Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(highlighted == post.folder ? 0.08 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { if $0 { highlighted = post.folder } else if highlighted == post.folder { highlighted = nil } }
     }
 }

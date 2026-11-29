@@ -16,7 +16,6 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { NoticeView() }
-        .sheet(isPresented: $model.showNewPost) { NewPostSheet() }
         .alert("Keep a history of your vault?", isPresented: $model.askGitInit) {
             Button("Enable History") { model.enableHistory() }
             Button("Not Now", role: .cancel) { model.declineHistory() }
@@ -25,7 +24,6 @@ struct RootView: View {
         }
         .task {
             model.start()
-            Snapshot.scheduleIfRequested(model)
         }
     }
 }
@@ -57,7 +55,7 @@ struct EmptyPostView: View {
                 .font(.system(size: 22, design: .serif))
                 .foregroundStyle(.secondary)
             HStack {
-                Button("New Post…") { model.showNewPost = true }
+                Button("New Post") { model.newPost() }
                 Button("Open Post…") { model.showOpenPanel() }
             }
         }
@@ -92,38 +90,6 @@ struct NoticeView: View {
             .padding(.horizontal, 24)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-    }
-}
-
-struct NewPostSheet: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var persona = ""
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("New Post").font(.headline)
-            TextField("Idea, in a few words", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 340)
-            Picker("Audience", selection: $persona) {
-                ForEach(model.personas, id: \.self) { Text($0).tag($0) }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Create") {
-                    model.newPost(name: name, persona: persona)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            }
-        }
-        .padding(22)
-        .onAppear { persona = model.doc?.meta.persona ?? model.personas.first ?? VaultStore.defaultPersonaName }
     }
 }
 
