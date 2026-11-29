@@ -20,7 +20,7 @@ struct RootView: View {
             Button("Enable History") { model.enableHistory() }
             Button("Not Now", role: .cancel) { model.declineHistory() }
         } message: {
-            Text("Writer will create a local git repository in your vault and commit every change automatically. Obsidian Sync ignores the .git folder, so history stays on this Mac.")
+            Text("Chisel will create a local git repository in your vault and commit every change automatically. Obsidian Sync ignores the .git folder, so history stays on this Mac.")
         }
         .task {
             model.start()
@@ -33,7 +33,7 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Writer")
+            Text("Chisel")
                 .font(.system(size: 34, weight: .semibold, design: .serif))
             Text("Point it at your Obsidian vault. Posts live in a Writing folder inside it.")
                 .foregroundStyle(.secondary)

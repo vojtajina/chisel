@@ -13,7 +13,7 @@ struct WriterApp: App {
     }
 
     var body: some Scene {
-        Window("Writer", id: "main") {
+        Window("Chisel", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 620, minHeight: 460)

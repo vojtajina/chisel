@@ -94,7 +94,7 @@ public actor GitHistory {
         let (status, out, _) = try Self.exec(gitPath, ["config", "user.email"], cwd: root)
         let args = status == 0 && !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? []
-            : ["-c", "user.name=Writer Harness", "-c", "user.email=writer-harness@localhost"]
+            : ["-c", "user.name=Chisel", "-c", "user.email=chisel@localhost"]
         identityArgs = args
         return args
     }
@@ -115,7 +115,7 @@ public actor GitHistory {
         if let (status, _, _) = try? Self.exec(gitPath, ["diff", "--cached", "--quiet"], cwd: root), status != 0 {
             let hasIdentity = (try? Self.exec(gitPath, ["config", "user.email"], cwd: root))
                 .map { $0.0 == 0 && !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
-            let id = hasIdentity ? [] : ["-c", "user.name=Writer Harness", "-c", "user.email=writer-harness@localhost"]
+            let id = hasIdentity ? [] : ["-c", "user.name=Chisel", "-c", "user.email=chisel@localhost"]
             _ = try? Self.exec(gitPath, id + Self.noSign + ["commit", "-q", "-m", message], cwd: root)
         }
     }

@@ -1,7 +1,7 @@
-# Writer
+# Chisel
 
 A minimal Mac app for developing blog posts and essays with Claude, on top of your Obsidian vault.
-Write in Writer or in Obsidian (same files, live reload); Writer adds structured AI review.
+Write in Chisel or in Obsidian (same files, live reload); Chisel adds structured AI review.
 
 ⌘N (or the pencil at top left) opens a blank post ready for typing. Click the post title in the
 toolbar to search and switch between all posts in the vault. Every tab is always editable: click and type. Claude's
@@ -11,7 +11,7 @@ suggestion); click one to see it in the side panel. Untouched new posts are disc
 ## Run
 
 ```sh
-./scripts/bundle.sh && open build/Writer.app   # or: swift run
+./scripts/bundle.sh && open build/Chisel.app   # or: swift run
 ```
 
 First launch asks for your vault and offers to turn on history (a local git repo in the vault).
@@ -34,7 +34,7 @@ Each post is a folder in `<vault>/Writing/`:
 2026-11-28-some-idea/
   core.md outline.md post.md blurb.md   # your content; the title is post.md's first-line `# H1`
   notes.md                                       # optional raw notes, sent as context
-  meta.json  items.json  threads/<id>.md         # Writer's metadata
+  meta.json  items.json  threads/<id>.md         # Chisel's metadata
 ```
 
 Everything Claude produces is an **item**: feedback, an idea, or an edit. You can:

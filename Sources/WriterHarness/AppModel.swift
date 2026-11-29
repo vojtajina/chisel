@@ -28,12 +28,23 @@ final class AppModel {
     @ObservationIgnored private var started = false
 
     init() {
+        Self.migrateDefaults(from: "local.writer-harness", to: UserDefaults.standard)
         vaultPath = defaults.string(forKey: "vaultPath") ?? ""
         writingFolder = defaults.string(forKey: "writingFolder") ?? "Writing"
         claudePath = defaults.string(forKey: "claudePath") ?? ClaudeRunner.locateClaude()
         claudeModel = defaults.string(forKey: "claudeModel") ?? ""
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.git?.commitAllSync(message: "edits") }
+        }
+    }
+
+    /// The app used to be called Writer (bundle id local.writer-harness); carry its settings over once.
+    private static func migrateDefaults(from oldDomain: String, to defaults: UserDefaults) {
+        guard defaults.string(forKey: "vaultPath") == nil,
+              let old = UserDefaults.standard.persistentDomain(forName: oldDomain) else { return }
+        for (key, value) in old where key == "vaultPath" || key == "writingFolder" || key == "claudePath"
+            || key == "claudeModel" || key == "lastPost" || key.hasPrefix("gitDeclined.") {
+            defaults.set(value, forKey: key)
         }
     }
 
@@ -97,7 +108,7 @@ final class AppModel {
         if g.isRepo {
             git = g
             if g.hasObsidianGitPlugin {
-                notice = "The obsidian-git plugin is installed. It will double-commit alongside Writer; consider disabling its auto-commit."
+                notice = "The obsidian-git plugin is installed. It will double-commit alongside Chisel; consider disabling its auto-commit."
             }
         } else if !defaults.bool(forKey: "gitDeclined.\(store.root.path)") {
             askGitInit = true

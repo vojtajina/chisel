@@ -104,7 +104,7 @@ public struct VaultStore: Sendable {
             || fm.fileExists(atPath: url.appendingPathComponent("meta.json").path)
     }
 
-    // MARK: Writer context
+    // MARK: Author context
 
     /// Fixed, vault-wide context Claude gets on every call. Edited in Obsidian.
     public var contextURL: URL { writingURL.appendingPathComponent("_context", isDirectory: true) }
@@ -114,7 +114,7 @@ public struct VaultStore: Sendable {
     static let voiceTemplate = """
     # My voice
 
-    <!-- Writer sends this file to Claude with every request (feedback, ideas, titles, polish…).
+    <!-- Chisel sends this file to Claude with every request (feedback, ideas, titles, polish…).
     Fill in whatever helps; delete these hints. Text inside HTML comments like this is ignored. -->
 
     ## Who I am
@@ -137,7 +137,7 @@ public struct VaultStore: Sendable {
     static let audienceTemplate = """
     # My audience
 
-    <!-- Who you write for. Writer sends this to Claude with every request.
+    <!-- Who you write for. Chisel sends this to Claude with every request.
     Text inside HTML comments like this is ignored. -->
 
     Curious, smart non-specialists who read blogs and Nostr long-form in their spare time.
