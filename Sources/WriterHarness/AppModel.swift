@@ -1,0 +1,220 @@
+import AppKit
+import Observation
+import SwiftUI
+import WriterCore
+
+@MainActor @Observable
+final class AppModel {
+    // Settings (persisted in UserDefaults)
+    var vaultPath: String { didSet { defaults.set(vaultPath, forKey: "vaultPath"); restart() } }
+    var writingFolder: String { didSet { defaults.set(writingFolder, forKey: "writingFolder") } }
+    var claudePath: String { didSet { defaults.set(claudePath, forKey: "claudePath"); doc?.runner = runner } }
+    var claudeModel: String { didSet { defaults.set(claudeModel, forKey: "claudeModel"); doc?.runner = runner } }
+
+    // UI state
+    var doc: PostDocument?
+    var artifact: Artifact = .post
+    var showItems = false
+    var selectedItemId: String?
+    var showNewPost = false
+    var askGitInit = false
+    /// Unsent reply text per thread (item id).
+    var drafts: [String: String] = [:]
+    var notice: String?
+
+    private(set) var git: GitHistory?
+    @ObservationIgnored private var watcher: FileWatcher?
+    @ObservationIgnored private var externalCommit: Task<Void, Never>?
+    @ObservationIgnored private let defaults = UserDefaults.standard
+    @ObservationIgnored private var started = false
+
+    init() {
+        vaultPath = defaults.string(forKey: "vaultPath") ?? ""
+        writingFolder = defaults.string(forKey: "writingFolder") ?? "Writing"
+        claudePath = defaults.string(forKey: "claudePath") ?? ClaudeRunner.locateClaude()
+        claudeModel = defaults.string(forKey: "claudeModel") ?? ""
+        NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.git?.commitAllSync(message: "sync: external edits") }
+        }
+    }
+
+    var store: VaultStore? {
+        vaultPath.isEmpty ? nil : VaultStore(root: URL(fileURLWithPath: vaultPath), writingFolder: writingFolder)
+    }
+
+    var runner: ClaudeRunner { ClaudeRunner(claudePath: claudePath, model: claudeModel.isEmpty ? nil : claudeModel) }
+
+    var personas: [String] { store?.listPersonas() ?? [] }
+
+    // MARK: Lifecycle
+
+    func start() {
+        guard !started, let store else { return }
+        started = true
+        setUpHistory(store)
+        watcher = FileWatcher(path: store.root.path) { [weak self] paths in
+            MainActor.assumeIsolated { self?.filesChanged(paths) }
+        }
+        if let last = defaults.string(forKey: "lastPost"),
+           store.isPostFolder(URL(fileURLWithPath: last)) {
+            open(URL(fileURLWithPath: last))
+        } else if let recent = mostRecentPost(store) {
+            open(recent)
+        }
+    }
+
+    private func restart() {
+        watcher?.stop()
+        watcher = nil
+        doc = nil
+        git = nil
+        started = false
+        start()
+    }
+
+    private func mostRecentPost(_ store: VaultStore) -> URL? {
+        let fm = FileManager.default
+        let urls = (try? fm.contentsOfDirectory(at: store.writingURL, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        return urls.filter { store.isPostFolder($0) }
+            .max { a, b in
+                let da = (try? a.appendingPathComponent("post.md").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let db = (try? b.appendingPathComponent("post.md").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return da < db
+            }
+    }
+
+    // MARK: History
+
+    private func setUpHistory(_ store: VaultStore) {
+        let g = GitHistory(root: store.root)
+        if g.isRepo {
+            git = g
+            Task { _ = try? await g.commit(paths: nil, message: "sync: external edits") }
+            if g.hasObsidianGitPlugin {
+                notice = "The obsidian-git plugin is installed. It will double-commit alongside Writer; consider disabling its auto-commit."
+            }
+        } else if !defaults.bool(forKey: "gitDeclined.\(store.root.path)") {
+            askGitInit = true
+        }
+    }
+
+    func enableHistory() {
+        guard let store else { return }
+        let g = GitHistory(root: store.root)
+        Task {
+            do {
+                try await g.initRepo()
+                git = g
+                doc?.git = g
+            } catch {
+                notice = "Couldn't create history: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func declineHistory() {
+        guard let store else { return }
+        defaults.set(true, forKey: "gitDeclined.\(store.root.path)")
+    }
+
+    private func filesChanged(_ paths: [String]) {
+        let relevant = paths.filter { !$0.contains("/.git/") && !$0.hasSuffix("/.git") }
+        guard !relevant.isEmpty else { return }
+        if let doc, relevant.contains(where: { $0.hasPrefix(doc.paths.folder.path) }) {
+            doc.reload()
+        }
+        scheduleExternalCommit()
+    }
+
+    /// Edits made in Obsidian (or arriving via sync) are committed after a quiet minute.
+    private func scheduleExternalCommit() {
+        guard let git else { return }
+        externalCommit?.cancel()
+        externalCommit = Task {
+            try? await Task.sleep(for: .seconds(60))
+            guard !Task.isCancelled else { return }
+            _ = try? await git.commit(paths: nil, message: "sync: external edits")
+        }
+    }
+
+    // MARK: Posts
+
+    func open(_ folder: URL) {
+        guard let store else { return }
+        guard store.isPostFolder(folder) else {
+            notice = "That folder doesn't look like a post (no post.md)."
+            return
+        }
+        let d = PostDocument(paths: PostPaths(folder: folder), store: store, git: git, runner: runner)
+        d.onNewItems = { [weak self] a in
+            guard let self else { return }
+            if self.artifact == a { self.showItems = true }
+        }
+        doc = d
+        artifact = .post
+        selectedItemId = nil
+        drafts = [:]
+        defaults.set(folder.path, forKey: "lastPost")
+    }
+
+    func newPost(name: String, persona: String) {
+        guard let store else { return }
+        do {
+            let paths = try store.createPost(name: name, persona: persona)
+            open(paths.folder)
+            if let git {
+                let rel = [paths.url(.post), paths.meta, paths.items].map(store.relativePath)
+                Task { _ = try? await git.commit(paths: rel, message: "new post: \(paths.name)") }
+            }
+        } catch {
+            notice = "Couldn't create post: \(error.localizedDescription)"
+        }
+    }
+
+    func showOpenPanel() {
+        guard let store else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.directoryURL = store.writingURL
+        panel.prompt = "Open Post"
+        if panel.runModal() == .OK, let url = panel.url { open(url) }
+    }
+
+    func chooseVault() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Use as Vault"
+        panel.message = "Choose your Obsidian vault folder"
+        if panel.runModal() == .OK, let url = panel.url { vaultPath = url.path }
+    }
+
+    // MARK: Actions
+
+    func run(_ action: AIAction) {
+        guard let doc, action.applies(to: artifact) else { return }
+        let a = artifact
+        Task { await doc.run(action, on: a) }
+    }
+
+    func select(_ itemId: String?) {
+        selectedItemId = itemId
+        if itemId != nil { showItems = true }
+    }
+
+    func openInObsidian(_ a: Artifact? = nil) {
+        guard let doc else { return }
+        let url = doc.paths.url(a ?? artifact)
+        if !FileManager.default.fileExists(atPath: url.path) { try? VaultStore.write("", to: url) }
+        openInObsidian(url)
+    }
+
+    func openInObsidian(_ url: URL) {
+        var c = URLComponents()
+        c.scheme = "obsidian"
+        c.host = "open"
+        c.queryItems = [URLQueryItem(name: "path", value: url.path)]
+        if let u = c.url { NSWorkspace.shared.open(u) }
+    }
+}
