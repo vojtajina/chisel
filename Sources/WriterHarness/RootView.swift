@@ -7,7 +7,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if model.store == nil {
+            if !model.hasVault {
                 OnboardingView()
             } else if let doc = model.doc {
                 PostView(doc: doc)
@@ -108,7 +108,7 @@ struct SettingsView: View {
                     Button("Choose…") { model.chooseVault() }
                 }
             }
-            TextField("Posts folder", text: $model.writingFolder)
+            TextField("Writing folder", text: $model.writingFolder)
             TextField("claude CLI", text: $model.claudePath)
             TextField("Model", text: $model.claudeModel, prompt: Text("default"))
             LabeledContent("History") {
@@ -116,7 +116,7 @@ struct SettingsView: View {
                     Text("On — local git repo in the vault").foregroundStyle(.secondary)
                 } else {
                     Button("Enable History") { model.enableHistory() }
-                        .disabled(model.store == nil)
+                        .disabled(!model.hasVault)
                 }
             }
         }

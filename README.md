@@ -30,18 +30,25 @@ suggestion); click one to see it in the side panel. Untouched new posts are disc
 First launch asks for your vault and offers to turn on history (a local git repo in the vault).
 Requires the `claude` CLI, logged in with your subscription (path configurable in Settings).
 
+## Personas
+
+A persona is one blog or writing identity, with its own voice, audience and posts. Each one is a
+folder: `<vault>/Writing/<Persona>/`. Switch personas or create a new one under **Chisel › Persona**;
+switching changes which posts you see. New personas get default voice and audience files to fill in.
+Posts that sat directly in `Writing/` (the layout before personas) are moved once into `Writing/Personal/`.
+
 ## Context for Claude
 
-Two vault-wide files, created on first launch and editable in Obsidian (or via the Post menu):
+Two files per persona, editable in Obsidian (or via **Chisel › Persona**):
 
-- `Writing/_context/voice.md`: who you are, your voice, values, do/don't rules
-- `Writing/_context/audience.md`: who you write for
+- `Writing/<Persona>/_context/voice.md`: who you are, your voice, values, do/don't rules
+- `Writing/<Persona>/_context/audience.md`: who you write for
 
 Both are sent with every request. Text in `<!-- comments -->` is ignored, and an unfilled template counts as empty.
 
 ## Model
 
-Each post is a folder in `<vault>/Writing/`:
+Each post is a folder in its persona's folder, `<vault>/Writing/<Persona>/`:
 
 ```
 2026-11-28-some-idea/

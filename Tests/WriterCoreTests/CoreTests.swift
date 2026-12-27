@@ -143,13 +143,6 @@ func tempDir() -> URL {
         #expect(store.voiceText().contains("Dry"))
     }
 
-    @Test func legacyPersonaBecomesAudience() throws {
-        let store = VaultStore(root: tempDir())
-        try VaultStore.write("Bitcoiners and devs.", to: store.writingURL.appendingPathComponent("_personas/general.md"))
-        store.ensureContextFiles()
-        #expect(store.audienceText() == "Bitcoiners and devs.")
-    }
-
     @Test func legacyMetaWithPersonaDecodes() throws {
         let json = #"{"createdAt":"2026-11-28T12:00:00Z","persona":"general","stage":"drafting","updatedAt":"2026-11-28T12:00:00Z"}"#
         let meta = try JSONCoding.decoder.decode(PostMeta.self, from: Data(json.utf8))
@@ -234,5 +227,42 @@ func tempDir() -> URL {
         #expect(!whole.contains("<passage>"))
         let part = Prompts.task(.simplify, .post, selection: "A rather convoluted sentence.")
         #expect(part.contains("<passage>\nA rather convoluted sentence.\n</passage>"))
+    }
+}
+
+@Suite struct PersonaTests {
+    @Test func migratesFlatLayoutIntoPersona() throws {
+        let base = VaultStore(root: tempDir())
+        let post = try base.createPost(name: "Old post")
+        try VaultStore.write("Dry.", to: base.voiceURL)
+        try VaultStore.write("unrelated", to: base.writingURL.appendingPathComponent("_other/keep.md"))
+
+        let moved = try base.migrateToPersona(named: "Personal")
+        #expect(moved.count == 4)
+        #expect(try base.migrateToPersona(named: "Personal").isEmpty, "only once")
+        let personal = base.with(persona: "Personal")
+        #expect(personal.listPosts().map(\.folder.lastPathComponent) == [post.name])
+        #expect(personal.voiceText() == "Dry.")
+        #expect(FileManager.default.fileExists(atPath: base.writingURL.appendingPathComponent("_other/keep.md").path))
+        #expect(base.listPersonas() == ["Personal"])
+    }
+
+    @Test func createAndSeparatePersonas() throws {
+        let base = VaultStore(root: tempDir())
+        #expect(base.listPersonas().isEmpty)
+        let work = try base.createPersona("  Work / blog ")
+        #expect(work == "Work   blog")
+        #expect(throws: VaultStore.PersonaError.self) { try base.createPersona(work) }
+        #expect(throws: VaultStore.PersonaError.self) { try base.createPersona(" ./ ") }
+        _ = try base.createPersona("Personal")
+        #expect(base.listPersonas() == ["Personal", "Work   blog"])
+
+        let w = base.with(persona: work), p = base.with(persona: "Personal")
+        #expect(FileManager.default.fileExists(atPath: w.voiceURL.path))
+        #expect(FileManager.default.fileExists(atPath: w.audienceURL.path))
+        _ = try w.createPost(name: "Work thing")
+        #expect(w.listPosts().count == 1)
+        #expect(p.listPosts().isEmpty, "posts belong to one persona")
+        #expect(base.listPersonas().count == 2, "posts aren't personas")
     }
 }

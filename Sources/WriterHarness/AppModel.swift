@@ -8,6 +8,9 @@ final class AppModel {
     // Settings (persisted in UserDefaults)
     var vaultPath: String { didSet { defaults.set(vaultPath, forKey: "vaultPath"); restart() } }
     var writingFolder: String { didSet { defaults.set(writingFolder, forKey: "writingFolder") } }
+    /// The current persona (a folder in the writing folder with its own voice, audience and posts).
+    private(set) var persona: String { didSet { defaults.set(persona, forKey: "persona") } }
+    private(set) var personas: [String] = []
     var claudePath: String { didSet { defaults.set(claudePath, forKey: "claudePath"); doc?.runner = runner } }
     var claudeModel: String { didSet { defaults.set(claudeModel, forKey: "claudeModel"); doc?.runner = runner } }
 
@@ -35,6 +38,7 @@ final class AppModel {
         Self.migrateDefaults(from: "local.writer-harness", to: UserDefaults.standard)
         vaultPath = defaults.string(forKey: "vaultPath") ?? ""
         writingFolder = defaults.string(forKey: "writingFolder") ?? "Writing"
+        persona = defaults.string(forKey: "persona") ?? ""
         claudePath = defaults.string(forKey: "claudePath") ?? ClaudeRunner.locateClaude()
         claudeModel = defaults.string(forKey: "claudeModel") ?? ""
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -52,9 +56,17 @@ final class AppModel {
         }
     }
 
-    var store: VaultStore? {
+    /// The vault's writing folder, before a persona is picked.
+    private var baseStore: VaultStore? {
         vaultPath.isEmpty ? nil : VaultStore(root: URL(fileURLWithPath: vaultPath), writingFolder: writingFolder)
     }
+
+    /// The current persona's store: its posts and context. nil until a persona is set up.
+    var store: VaultStore? { persona.isEmpty ? nil : baseStore?.with(persona: persona) }
+
+    var hasVault: Bool { !vaultPath.isEmpty }
+
+    private var lastPostKey: String { "lastPost.\(persona)" }
 
     var runner: ClaudeRunner { ClaudeRunner(claudePath: claudePath, model: claudeModel.isEmpty ? nil : claudeModel) }
 
@@ -62,22 +74,77 @@ final class AppModel {
     // MARK: Lifecycle
 
     func start() {
-        guard !started, let store else { return }
+        guard !started, let base = baseStore else { return }
         started = true
-        store.ensureContextFiles()
-        setUpHistory(store)
-        watcher = FileWatcher(path: store.root.path) { [weak self] paths in
+        setUpHistory(base)
+        watcher = FileWatcher(path: base.root.path) { [weak self] paths in
             MainActor.assumeIsolated { self?.filesChanged(paths) }
         }
         // Snapshot outside edits first, so opening (which may migrate files) gets its own commits.
         Task {
             if let git { _ = try? await git.commit(paths: nil, message: "edits") }
+            await preparePersonas(base)
+            guard let store else { return }
+            store.ensureContextFiles()
             openInitialPost(store)
         }
     }
 
+    /// Moves a pre-persona layout into a persona once, makes sure one exists, and picks the current one.
+    private func preparePersonas(_ base: VaultStore) async {
+        let name = "Personal"
+        if let moved = try? base.migrateToPersona(named: name), !moved.isEmpty {
+            if let last = defaults.string(forKey: "lastPost") {
+                let url = URL(fileURLWithPath: last)
+                defaults.set(base.with(persona: name).postsURL.appendingPathComponent(url.lastPathComponent).path,
+                             forKey: "lastPost.\(name)")
+            }
+            if let git { _ = try? await git.commit(paths: moved, message: "migrate: posts into persona \(name)") }
+            notice = "Your posts and voice/audience files moved to \(writingFolder)/\(name)/. Personas are in the Chisel menu."
+        }
+        var list = base.listPersonas()
+        if list.isEmpty, let created = try? base.createPersona(name) { list = [created] }
+        personas = list
+        if !list.contains(persona) { persona = list.first ?? "" }
+    }
+
+    /// Switches to another persona: its posts, voice and audience.
+    func switchPersona(_ name: String) {
+        guard name != persona, personas.contains(name) else { return }
+        discardIfPristine()
+        persona = name
+        restart()
+    }
+
+    func promptNewPersona() {
+        guard let base = baseStore else { return }
+        let alert = NSAlert()
+        alert.messageText = "New Persona"
+        alert.informativeText = "A persona has its own voice, audience and posts. It gets a folder in \(writingFolder)/ with default voice.md and audience.md for you to fill in."
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.placeholderString = "e.g. Work blog"
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        do {
+            let name = try base.createPersona(field.stringValue)
+            personas = base.listPersonas()
+            if let git {
+                let ctx = base.with(persona: name)
+                Task { _ = try? await git.commit(paths: [ctx.voiceURL, ctx.audienceURL].map(ctx.relativePath),
+                                                 message: "persona: create \(name)") }
+            }
+            switchPersona(name)
+        } catch {
+            notice = error.localizedDescription
+        }
+    }
+
     private func openInitialPost(_ store: VaultStore) {
-        if let last = defaults.string(forKey: "lastPost"),
+        if let last = defaults.string(forKey: lastPostKey),
+           last.hasPrefix(store.postsURL.path + "/"),
            store.isPostFolder(URL(fileURLWithPath: last)) {
             open(URL(fileURLWithPath: last))
         } else if let recent = mostRecentPost(store) {
@@ -96,7 +163,7 @@ final class AppModel {
 
     private func mostRecentPost(_ store: VaultStore) -> URL? {
         let fm = FileManager.default
-        let urls = (try? fm.contentsOfDirectory(at: store.writingURL, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let urls = (try? fm.contentsOfDirectory(at: store.postsURL, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         return urls.filter { store.isPostFolder($0) }
             .max { a, b in
                 let da = (try? a.appendingPathComponent("post.md").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
@@ -179,7 +246,7 @@ final class AppModel {
         artifact = .post
         selectedItemId = nil
         drafts = [:]
-        defaults.set(folder.path, forKey: "lastPost")
+        defaults.set(folder.path, forKey: lastPostKey)
     }
 
     /// Creates an empty post and opens its Post tab ready for typing. Uses the current post's audience.
@@ -203,7 +270,7 @@ final class AppModel {
 
     /// The open post's folder was renamed (by the author or automatically).
     func postMoved() {
-        if let doc { defaults.set(doc.paths.folder.path, forKey: "lastPost") }
+        if let doc { defaults.set(doc.paths.folder.path, forKey: lastPostKey) }
     }
 
     /// Deletes the open post if nothing was ever written or asked in it.
@@ -219,7 +286,7 @@ final class AppModel {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.directoryURL = store.writingURL
+        panel.directoryURL = store.postsURL
         panel.prompt = "Open Post"
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }

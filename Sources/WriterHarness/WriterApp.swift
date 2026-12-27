@@ -32,6 +32,22 @@ struct AppCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appSettings) {
+            Menu("Persona") {
+                ForEach(model.personas, id: \.self) { p in
+                    Toggle(p, isOn: Binding(get: { model.persona == p }, set: { if $0 { model.switchPersona(p) } }))
+                }
+                Divider()
+                Button("New Persona…") { model.promptNewPersona() }
+                Divider()
+                Button("Edit Voice in Obsidian") {
+                    if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.voiceURL) }
+                }
+                Button("Edit Audience in Obsidian") {
+                    if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.audienceURL) }
+                }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Post") { model.newPost() }
                 .keyboardShortcut("n")
@@ -63,13 +79,7 @@ struct AppCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Show Items") { model.showItems.toggle() }
                 .keyboardShortcut("i")
-            Divider()
-            Button("Edit My Voice in Obsidian") {
-                if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.voiceURL) }
-            }
-            Button("Edit Audience in Obsidian") {
-                if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.audienceURL) }
-            }
+
             Menu("Stage") {
                 ForEach(Stage.allCases, id: \.self) { s in
                     Button(s.rawValue.capitalized) { model.doc?.setStage(s) }

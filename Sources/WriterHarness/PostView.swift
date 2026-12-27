@@ -251,6 +251,9 @@ struct PostPicker: View {
             }
             Divider()
             HStack {
+                Text(model.persona)
+                    .foregroundStyle(.tertiary)
+                    .help("Posts of this persona. Switch personas in the Chisel menu.")
                 Spacer()
                 Button("Open Folder…", action: onOpenFolder)
             }

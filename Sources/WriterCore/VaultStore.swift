@@ -26,17 +26,84 @@ public struct PostSummary: Identifiable, Hashable, Sendable {
 }
 
 /// Vault-level file operations. Everything is plain files so Obsidian can read and sync them.
+///
+/// Layout: `<vault>/<writingFolder>/<persona>/` holds one persona's `_context/` (voice, audience) and
+/// its posts. With an empty persona, posts and context sit directly in the writing folder (pre-persona).
 public struct VaultStore: Sendable {
     public let root: URL
     public let writingFolder: String
+    public let persona: String
 
-    public init(root: URL, writingFolder: String = "Writing") {
+    public init(root: URL, writingFolder: String = "Writing", persona: String = "") {
         self.root = root.resolvingSymlinksInPath().standardizedFileURL
         self.writingFolder = writingFolder
+        self.persona = persona
     }
 
     public var writingURL: URL { root.appendingPathComponent(writingFolder, isDirectory: true) }
-    public var personasURL: URL { writingURL.appendingPathComponent("_personas", isDirectory: true) }
+    /// The current persona's folder: its posts and `_context/`.
+    public var postsURL: URL {
+        persona.isEmpty ? writingURL : writingURL.appendingPathComponent(persona, isDirectory: true)
+    }
+
+    public func with(persona: String) -> VaultStore {
+        VaultStore(root: root, writingFolder: writingFolder, persona: persona)
+    }
+
+    // MARK: Personas
+
+    /// Persona folders in the writing folder, by name.
+    public func listPersonas() -> [String] {
+        let fm = FileManager.default
+        let folders = (try? fm.contentsOfDirectory(at: writingURL, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        return folders
+            .filter { url in
+                let name = url.lastPathComponent
+                return !name.hasPrefix("_") && !name.hasPrefix(".") && !isPostFolder(url)
+                    && (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            }
+            .map(\.lastPathComponent)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Cleans a persona name into a folder name (nil if nothing usable is left).
+    public static func personaFolderName(_ raw: String) -> String? {
+        let name = raw.components(separatedBy: CharacterSet(charactersIn: "/\\:\n\r\t")).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "._"))
+        return name.isEmpty ? nil : name
+    }
+
+    /// Creates `<writingFolder>/<name>/` with default voice and audience files.
+    public func createPersona(_ raw: String) throws -> String {
+        guard let name = Self.personaFolderName(raw) else { throw PersonaError.invalidName }
+        let store = with(persona: name)
+        guard !FileManager.default.fileExists(atPath: store.postsURL.path) else { throw PersonaError.exists(name) }
+        try FileManager.default.createDirectory(at: store.postsURL, withIntermediateDirectories: true)
+        store.ensureContextFiles()
+        return name
+    }
+
+    /// Moves posts and context that sit directly in the writing folder (the pre-persona layout) into
+    /// `<writingFolder>/<name>/`. Returns the vault-relative paths it moved, old and new, for committing.
+    public func migrateToPersona(named name: String) throws -> [String] {
+        let fm = FileManager.default
+        let entries = (try? fm.contentsOfDirectory(at: writingURL, includingPropertiesForKeys: nil)) ?? []
+        let movable = entries.filter { url in
+            url.lastPathComponent == "_context" || isPostFolder(url)
+        }
+        guard !movable.isEmpty else { return [] }
+        let target = with(persona: name).postsURL
+        try fm.createDirectory(at: target, withIntermediateDirectories: true)
+        var moved: [String] = []
+        for url in movable {
+            let dest = target.appendingPathComponent(url.lastPathComponent)
+            guard !fm.fileExists(atPath: dest.path) else { continue }
+            try fm.moveItem(at: url, to: dest)
+            moved += [relativePath(url), relativePath(dest)]
+        }
+        return moved
+    }
 
     // MARK: Posts
 
@@ -66,11 +133,11 @@ public struct VaultStore: Sendable {
         df.dateFormat = slug.isEmpty ? "yyyy-MM-dd-HHmm" : "yyyy-MM-dd"
         let base = df.string(from: date) + (slug.isEmpty ? "" : "-\(slug)")
         let fm = FileManager.default
-        try fm.createDirectory(at: writingURL, withIntermediateDirectories: true)
-        var folder = writingURL.appendingPathComponent(base, isDirectory: true)
+        try fm.createDirectory(at: postsURL, withIntermediateDirectories: true)
+        var folder = postsURL.appendingPathComponent(base, isDirectory: true)
         var n = 2
         while fm.fileExists(atPath: folder.path) {
-            folder = writingURL.appendingPathComponent("\(base)-\(n)", isDirectory: true)
+            folder = postsURL.appendingPathComponent("\(base)-\(n)", isDirectory: true)
             n += 1
         }
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -81,10 +148,10 @@ public struct VaultStore: Sendable {
         return paths
     }
 
-    /// All posts in the Writing folder, most recently edited first.
+    /// All posts of the current persona, most recently edited first.
     public func listPosts() -> [PostSummary] {
         let fm = FileManager.default
-        let folders = (try? fm.contentsOfDirectory(at: writingURL, includingPropertiesForKeys: nil)) ?? []
+        let folders = (try? fm.contentsOfDirectory(at: postsURL, includingPropertiesForKeys: nil)) ?? []
         return folders
             .filter { !$0.lastPathComponent.hasPrefix("_") && !$0.lastPathComponent.hasPrefix(".") && isPostFolder($0) }
             .map { folder in
@@ -108,8 +175,8 @@ public struct VaultStore: Sendable {
 
     // MARK: Author context
 
-    /// Fixed, vault-wide context Claude gets on every call. Edited in Obsidian.
-    public var contextURL: URL { writingURL.appendingPathComponent("_context", isDirectory: true) }
+    /// The persona's context Claude gets on every call. Edited in Obsidian.
+    public var contextURL: URL { postsURL.appendingPathComponent("_context", isDirectory: true) }
     public var voiceURL: URL { contextURL.appendingPathComponent("voice.md") }
     public var audienceURL: URL { contextURL.appendingPathComponent("audience.md") }
 
@@ -148,17 +215,11 @@ public struct VaultStore: Sendable {
 
     """
 
-    /// Creates voice.md and audience.md if missing (audience from an old `_personas/general.md` if present).
+    /// Creates voice.md and audience.md from templates if missing.
     public func ensureContextFiles() {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: voiceURL.path) {
-            try? Self.write(Self.voiceTemplate, to: voiceURL)
-        }
-        if !fm.fileExists(atPath: audienceURL.path) {
-            let legacy = writingURL.appendingPathComponent("_personas/general.md")
-            let old = Self.read(legacy)
-            try? Self.write(old.isEmpty ? Self.audienceTemplate : old, to: audienceURL)
-        }
+        if !fm.fileExists(atPath: voiceURL.path) { try? Self.write(Self.voiceTemplate, to: voiceURL) }
+        if !fm.fileExists(atPath: audienceURL.path) { try? Self.write(Self.audienceTemplate, to: audienceURL) }
     }
 
     /// The author's voice/values, with template hints (HTML comments) stripped.
@@ -174,6 +235,16 @@ public struct VaultStore: Sendable {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .allSatisfy { $0.isEmpty || $0.hasPrefix("#") }
         return onlyHeadings ? "" : text
+    }
+
+    public enum PersonaError: LocalizedError {
+        case invalidName, exists(String)
+        public var errorDescription: String? {
+            switch self {
+            case .invalidName: "Please enter a name for the persona."
+            case .exists(let n): "A persona or folder named “\(n)” already exists."
+            }
+        }
     }
 
     // MARK: IO helpers

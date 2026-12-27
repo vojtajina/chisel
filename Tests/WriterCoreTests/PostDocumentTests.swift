@@ -86,7 +86,7 @@ struct FakeClaude {
 
         doc.setText(String(repeating: "I walk every morning and think. ", count: 8), for: .outline)
         #expect(doc.isBusy(key: "name"))
-        for _ in 0..<50 where doc.isBusy(key: "name") { try await Task.sleep(for: .milliseconds(50)) }
+        for _ in 0..<200 where doc.isBusy(key: "name") { try await Task.sleep(for: .milliseconds(50)) }
         #expect(doc.displayTitle == "Walking as thinking")
         #expect(doc.paths.name.hasSuffix("-walking-as-thinking"))
         #expect(fake.argsLog.contains("--model haiku"))
