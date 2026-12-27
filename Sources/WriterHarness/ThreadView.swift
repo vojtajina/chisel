@@ -27,7 +27,11 @@ struct ThreadView: View {
 
     var body: some View {
         let busy = doc.isBusy(key: "thread.\(item.id)")
-        let entries = (doc.messages(for: item.id).map(Entry.message) + doc.children(of: item.id).map(Entry.child))
+        // A discussion's opening message is already shown as the item itself.
+        let messages = doc.messages(for: item.id)
+        let shownMessages = item.kind == .discussion && messages.first?.role == .author
+            && messages.first?.text == item.text ? Array(messages.dropFirst()) : messages
+        let entries = (shownMessages.map(Entry.message) + doc.children(of: item.id).filter(\.isActive).map(Entry.child))
             .enumerated()
             .sorted { a, b in
                 // Messages are stored with second precision; keep insertion order on ties.
@@ -79,7 +83,7 @@ struct ThreadView: View {
         }
         .onAppear {
             doc.loadThread(item.id)
-            focused = item.threadId == nil
+            focused = item.threadId == nil && item.kind != .discussion
         }
         .onChange(of: model.drafts[item.id]) { _, _ in focused = true }
     }

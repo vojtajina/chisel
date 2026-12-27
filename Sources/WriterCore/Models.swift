@@ -1,18 +1,20 @@
 import Foundation
 
-/// The parts of a piece, in tab order. Each lives in its own markdown file.
-/// The title is not separate: it's the `# H1` on the first line of post.md.
+/// The parts of a piece, in tab order. Each lives in its own markdown file, except the title:
+/// it's the `# H1` on the first line of post.md (the "Body" tab), so post.md stays publishable as is.
 public enum Artifact: String, Codable, CaseIterable, Identifiable, Sendable {
-    case core, outline, post, blurb
+    case core, outline, post, title, blurb
 
     public var id: String { rawValue }
-    public var fileName: String { "\(rawValue).md" }
+    /// The file the artifact is stored in.
+    public var fileName: String { self == .title ? "post.md" : "\(rawValue).md" }
 
     public var label: String {
         switch self {
         case .core: "Core"
         case .outline: "Outline"
-        case .post: "Post"
+        case .post: "Body"
+        case .title: "Title"
         case .blurb: "Blurb"
         }
     }
@@ -21,16 +23,16 @@ public enum Artifact: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .core: "core message"
         case .outline: "outline"
-        case .post: "post"
+        case .post: "body"
+        case .title: "title"
         case .blurb: "blurb"
         }
     }
 
-    /// Accepts the pre-merge names too ("title" now lives in post, "nostr" became blurb).
+    /// Accepts the pre-merge name "nostr" too (it became blurb).
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         switch raw {
-        case "title": self = .post
         case "nostr": self = .blurb
         default:
             guard let a = Artifact(rawValue: raw) else {
@@ -53,6 +55,18 @@ public enum PostTitle {
         return title.isEmpty ? nil : title
     }
 
+    /// Removes the leading H1 (and the blank lines after it).
+    public static func remove(from post: String) -> String {
+        var lines = post.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard let i = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+              lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("# ") else { return post }
+        lines.removeSubrange(0...i)
+        while let first = lines.first, first.trimmingCharacters(in: .whitespaces).isEmpty, lines.count > 1 {
+            lines.removeFirst()
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// Replaces the leading H1, or inserts one above the text.
     public static func set(_ title: String, in post: String) -> String {
         let clean = title.split(separator: "\n").first.map { String($0) }?
@@ -69,10 +83,55 @@ public enum PostTitle {
     }
 }
 
+/// The post's name as shown in the toolbar and post list (separate from the `# H1` in post.md).
+public enum PostName {
+    /// Words across core, outline and post before a post gets an automatic name.
+    public static let autoNameWords = 40
+
+    /// "2026-11-28-walking-daily" → "Walking daily". Date-only folders ("2026-11-28-1432") → nil.
+    public static func fromFolder(_ folder: String) -> String? {
+        guard let range = folder.range(of: #"^\d{4}-\d{2}-\d{2}-?"#, options: .regularExpression) else {
+            return folder.isEmpty ? nil : folder
+        }
+        let rest = String(folder[range.upperBound...])
+        if rest.isEmpty || rest.range(of: #"^\d{4}(-\d+)?$"#, options: .regularExpression) != nil { return nil }
+        let words = rest.replacingOccurrences(of: "-", with: " ")
+        return words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// The `yyyy-MM-dd` a folder name starts with.
+    public static func datePrefix(_ folder: String) -> String? {
+        folder.range(of: #"^\d{4}-\d{2}-\d{2}"#, options: .regularExpression).map { String(folder[$0]) }
+    }
+
+    /// What an unnamed post is called: the day it was started.
+    public static func dateLabel(_ date: Date) -> String {
+        date.formatted(.dateTime.month(.wide).day().year())
+    }
+
+    /// The explicit name, else the post's H1, else a name derived from the folder; nil when untitled.
+    public static func resolve(meta: PostMeta?, post: String, folder: String) -> String? {
+        meta?.name ?? PostTitle.extract(post) ?? fromFolder(folder)
+    }
+
+    /// Cleans user or Claude input into a one-line name.
+    public static func clean(_ raw: String) -> String {
+        (raw.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”'.").union(.whitespaces))
+    }
+
+    public static func wordCount(_ s: String) -> Int {
+        s.split(whereSeparator: { $0.isWhitespace }).filter { $0.contains(where: \.isLetter) }.count
+    }
+}
+
 public enum ItemKind: String, Codable, Sendable {
     case feedback, idea, edit
     /// A title candidate for the post; accepting it sets the post's `# H1`.
     case title
+    /// A conversation the author started (about the artifact or a passage in "anchor"); "text" is
+    /// their opening message. Claude never proposes these.
+    case discussion
 }
 
 public enum ItemStatus: String, Codable, Sendable {
@@ -87,6 +146,22 @@ public enum ItemStatus: String, Codable, Sendable {
     case stale
 }
 
+/// A quick take on a title candidate.
+public struct TitleNote: Codable, Hashable, Sendable {
+    public var good: String?
+    public var bad: String?
+    /// How readers would likely take it.
+    public var perceived: String?
+
+    public init(good: String? = nil, bad: String? = nil, perceived: String? = nil) {
+        self.good = good
+        self.bad = bad
+        self.perceived = perceived
+    }
+
+    public var isEmpty: Bool { [good, bad, perceived].allSatisfy { $0?.isEmpty ?? true } }
+}
+
 /// The single reviewable unit: a feedback point, an idea/option, or an edit hunk.
 public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var id: String
@@ -98,6 +173,8 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var anchor: String?
     public var before: String?
     public var after: String?
+    /// For title candidates: why it works, what's risky, how it reads.
+    public var titleNote: TitleNote?
     public var status: ItemStatus
     public var rejectReason: String?
     /// Claude CLI session id of this item's discussion thread.
@@ -146,13 +223,16 @@ public enum Stage: String, Codable, CaseIterable, Sendable {
 
 public struct PostMeta: Codable, Hashable, Sendable {
     public var stage: Stage
+    /// The post's name (toolbar, post list, folder slug). nil until named by the author or automatically.
+    public var name: String?
     /// Legacy (per-post audience persona); no longer used.
     public var persona: String?
     public var createdAt: Date
     public var updatedAt: Date
 
-    public init(stage: Stage = .idea, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
+    public init(stage: Stage = .idea, name: String? = nil, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.stage = stage
+        self.name = name
         self.persona = persona
         self.createdAt = createdAt
         self.updatedAt = updatedAt

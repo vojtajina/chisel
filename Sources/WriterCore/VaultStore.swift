@@ -17,11 +17,12 @@ public struct PostPaths: Sendable, Hashable {
 
 public struct PostSummary: Identifiable, Hashable, Sendable {
     public var folder: URL
-    /// The post's `# H1`, if it has one.
+    /// The post's name (see `PostName.resolve`); nil when untitled.
     public var title: String?
+    public var created: Date
     public var modified: Date
     public var id: URL { folder }
-    public var displayTitle: String { title ?? folder.lastPathComponent }
+    public var displayTitle: String { title ?? PostName.dateLabel(created) }
 }
 
 /// Vault-level file operations. Everything is plain files so Obsidian can read and sync them.
@@ -92,8 +93,9 @@ public struct VaultStore: Sendable {
                 let modified = Artifact.allCases.compactMap {
                     (try? paths.url($0).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 }.max() ?? .distantPast
-                let post = Self.read(paths.url(.post))
-                return PostSummary(folder: paths.folder, title: PostTitle.extract(post), modified: modified)
+                let meta = Self.readJSON(PostMeta.self, from: paths.meta)
+                let title = PostName.resolve(meta: meta, post: Self.read(paths.url(.post)), folder: paths.name)
+                return PostSummary(folder: paths.folder, title: title, created: meta?.createdAt ?? modified, modified: modified)
             }
             .sorted { $0.modified > $1.modified }
     }

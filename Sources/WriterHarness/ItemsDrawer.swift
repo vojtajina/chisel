@@ -1,57 +1,45 @@
 import SwiftUI
 import WriterCore
 
+/// What's waiting on the author for this artifact. Resolved items leave the list (history keeps them).
 struct ItemsDrawer: View {
-    enum Filter: String, CaseIterable { case open = "Open", todo = "TODO", done = "Done" }
-
     @Environment(AppModel.self) private var model
     let doc: PostDocument
     let artifact: Artifact
-    @State private var filter: Filter = .open
-
-    private func matches(_ item: Item, _ f: Filter) -> Bool {
-        switch f {
-        case .open: item.status == .open || item.status == .stale
-        case .todo: item.status == .todo
-        case .done: item.status == .done || item.status == .rejected
-        }
-    }
 
     var body: some View {
-        let all = doc.topLevelItems(artifact)
-        let shown = all.filter { matches($0, filter) }.sorted { a, b in
-            filter == .done ? (a.resolvedAt ?? a.createdAt) > (b.resolvedAt ?? b.createdAt) : a.createdAt < b.createdAt
-        }
+        let shown = doc.topLevelItems(artifact).filter(\.isActive).sorted { $0.createdAt < $1.createdAt }
+        let busy = doc.isBusy(artifact)
         VStack(spacing: 0) {
-            Picker("", selection: $filter) {
-                ForEach(Filter.allCases, id: \.self) { f in
-                    let n = all.filter { matches($0, f) }.count
-                    Text(n > 0 && f != .done ? "\(f.rawValue) \(n)" : f.rawValue).tag(f)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(12)
-
-            if doc.isBusy(artifact) {
-                HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if busy {
                     ProgressView().controlSize(.small)
                     Text("Claude is reading…")
+                } else {
+                    Text(shown.isEmpty ? "" : "\(shown.count) to review")
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 10)
+                Spacer()
+                if !shown.isEmpty {
+                    Button("Clear All") { doc.clearItems(artifact) }
+                        .buttonStyle(.borderless)
+                        .help("Remove all feedback, ideas and edits on this \(artifact.longLabel)")
+                }
             }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            Divider()
 
-            if shown.isEmpty && doc.isBusy(artifact) {
+            if shown.isEmpty {
                 Spacer()
-            } else if shown.isEmpty {
-                Spacer()
-                Text(emptyMessage)
-                    .font(.callout)
-                    .foregroundStyle(.tertiary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
+                if !busy {
+                    Text("Nothing to review.\n✦ asks Claude for feedback or ideas,\nor ask anything below.")
+                        .font(.callout)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                        .padding(24)
+                }
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
@@ -67,24 +55,67 @@ struct ItemsDrawer: View {
                     .onChange(of: model.selectedItemId) { _, id in
                         guard let id, let item = doc.item(id) else { return }
                         let target = item.parentId.flatMap(doc.item) ?? item
-                        if let f = Filter.allCases.first(where: { matches(target, $0) }) { filter = f }
                         withAnimation { proxy.scrollTo(target.id, anchor: .top) }
                     }
                 }
             }
+
+            Divider()
+            ChatInput(doc: doc, artifact: artifact)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .onChange(of: doc.isBusy(artifact)) { _, busy in
-            if busy { filter = .open }  // a new run's results show up under Open
-        }
+        .animation(.snappy(duration: 0.2), value: shown.map(\.id))
+    }
+}
+
+/// Starts a new discussion with Claude about the artifact, or about the text selected in the editor.
+struct ChatInput: View {
+    @Environment(AppModel.self) private var model
+    let doc: PostDocument
+    let artifact: Artifact
+    @FocusState private var focused: Bool
+
+    private var key: String { "new.\(artifact.rawValue)" }
+    private var draft: Binding<String> {
+        Binding(get: { model.drafts[key] ?? "" }, set: { model.drafts[key] = $0 })
     }
 
-    private var emptyMessage: String {
-        switch filter {
-        case .open: "Nothing to review.\n✦ asks Claude for feedback or ideas."
-        case .todo: "No open TODOs."
-        case .done: "Nothing resolved yet."
+    var body: some View {
+        let selection = model.editorSelection
+        VStack(alignment: .leading, spacing: 6) {
+            if let selection {
+                Label {
+                    Text(selection.trimmingCharacters(in: .whitespacesAndNewlines)).lineLimit(1)
+                } icon: {
+                    Image(systemName: "text.quote")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("Your question will be about this selected passage")
+            }
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField(selection == nil ? "Ask about this \(artifact.longLabel)…" : "Ask about the selection…",
+                          text: draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .onSubmit(send)
+                Button(action: send) {
+                    Image(systemName: "arrow.up.circle.fill").font(.title3)
+                }
+                .buttonStyle(.borderless)
+                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }
+        .padding(12)
+    }
+
+    private func send() {
+        let text = draft.wrappedValue
+        guard let id = doc.startDiscussion(text, on: artifact, about: model.editorSelection) else { return }
+        model.drafts[key] = nil
+        model.select(id)
+        Task { await doc.send(text, in: id) }
     }
 }
 
@@ -104,15 +135,17 @@ struct ItemRow: View {
         case .idea: "lightbulb"
         case .edit: "pencil"
         case .title: "textformat"
+        case .discussion: "bubble.left.and.bubble.right"
         }
     }
 
     private var acceptLabel: String {
         switch item.kind {
-        case .feedback: "Accept"
+        case .feedback: "Done"
         case .idea: nested || item.artifact == .post ? "Pick" : "Use"
         case .edit: "Apply"
         case .title: "Use"
+        case .discussion: "Close"
         }
     }
 
@@ -137,12 +170,14 @@ struct ItemRow: View {
                             .textSelection(.enabled)
                             .strikethrough(item.status == .rejected, color: .secondary)
                     }
+                    if let note = item.titleNote {
+                        TitleNoteView(note: note)
+                    }
                     if let anchor = item.anchor {
                         Text("“\(anchor)”")
                             .font(.caption).italic()
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                            .onTapGesture { model.select(item.id) }
+                            .lineLimit(1)
                     }
                     if item.status == .rejected, let r = item.rejectReason {
                         Text("Rejected: \(r)").font(.caption).foregroundStyle(.secondary)
@@ -154,6 +189,9 @@ struct ItemRow: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
+            .contentShape(Rectangle())
+            // Simultaneous, so it also fires over selectable text.
+            .simultaneousGesture(TapGesture().onEnded { model.reveal(item.id) })
 
             actions.padding(.leading, 22)
 
@@ -179,18 +217,25 @@ struct ItemRow: View {
         .onChange(of: model.selectedItemId) { _, id in
             if id == item.id, item.threadId != nil { expanded = true }
         }
+        .onAppear { if item.kind == .discussion && !nested { expanded = true } }
     }
 
     @ViewBuilder
     private var actions: some View {
         HStack(spacing: 14) {
             switch item.status {
+            case .open where item.kind == .discussion:
+                Button("Close", systemImage: "checkmark") { doc.accept(item.id) }
+                    .help("End this discussion — remove it from the list")
+                discussButton
+            case .open where item.kind == .feedback && !nested, .todo:
+                Button("Done", systemImage: "checkmark") { doc.markDone(item.id) }
+                    .help("Addressed — remove from the list")
+                if item.status == .open { rejectButton }
+                discussButton
             case .open:
                 Button(acceptLabel, systemImage: "checkmark", action: accept)
-                Button("Reject", systemImage: "xmark") { rejecting.toggle() }
-                discussButton
-            case .todo:
-                Button("Done", systemImage: "checkmark.circle") { doc.markDone(item.id) }
+                rejectButton
                 discussButton
             case .stale:
                 if doc.isBusy(key: "regen.\(item.id)") {
@@ -202,10 +247,7 @@ struct ItemRow: View {
                 }
                 Button("Dismiss", systemImage: "xmark") { doc.reject(item.id, reason: "outdated") }
             case .done, .rejected:
-                if !nested {
-                    Button("Reopen", systemImage: "arrow.uturn.backward") { doc.reopen(item.id) }
-                    if item.threadId != nil { discussButton }
-                }
+                EmptyView()  // only shown for options inside a thread
             }
         }
         .buttonStyle(.borderless)
@@ -214,14 +256,20 @@ struct ItemRow: View {
         .foregroundStyle(.secondary)
     }
 
+    private var rejectButton: some View {
+        Button { rejecting.toggle() } label: { Image(systemName: "xmark") }
+            .help("Not useful — tell Claude why (optional)")
+    }
+
     @ViewBuilder
     private var discussButton: some View {
         if !nested {
-            let count = doc.children(of: item.id).count
-            Button(expanded ? "Hide" : (item.threadId == nil ? "Discuss" : "Thread\(count > 0 ? " · \(count)" : "")"),
-                   systemImage: "bubble.left.and.bubble.right") {
+            Button {
                 withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                Image(systemName: item.threadId == nil ? "bubble.left" : "bubble.left.fill")
             }
+            .help(expanded ? "Hide discussion" : (item.threadId == nil ? "Discuss with Claude" : "Show discussion"))
         }
     }
 
@@ -237,5 +285,30 @@ struct ItemRow: View {
         doc.reject(item.id, reason: reason)
         rejecting = false
         reason = ""
+    }
+}
+
+/// Why a title candidate works, what's risky about it, and how it reads.
+struct TitleNoteView: View {
+    let note: TitleNote
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            line("plus.circle", .green, note.good)
+            line("minus.circle", .red, note.bad)
+            line("eye", .secondary, note.perceived)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func line(_ icon: String, _ tint: Color, _ text: String?) -> some View {
+        if let text, !text.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: icon).foregroundStyle(tint.opacity(0.8))
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }

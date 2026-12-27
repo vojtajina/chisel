@@ -1,22 +1,29 @@
 import Foundation
 
 public enum AIAction: String, CaseIterable, Sendable {
-    case feedback, ideas, titles, polish
+    case feedback, audience, ideas, titles, polish, simplify
 
     public func label(for artifact: Artifact) -> String {
         switch (self, artifact) {
         case (.feedback, _): "Feedback"
+        case (.audience, _): "Audience feedback"
         case (.ideas, .post): "Ideas & angles"
         case (.ideas, .core): "Suggest core message"
         case (.ideas, .outline): "Suggest outline"
         case (.ideas, .blurb): "Suggest blurb"
-        case (.titles, _): "Suggest titles"
+        case (.titles, _), (.ideas, .title): "Suggest titles"
         case (.polish, _): "Polish"
+        case (.simplify, _): "Simplify"
         }
     }
 
     public func applies(to artifact: Artifact) -> Bool {
-        self != .titles || artifact == .post
+        switch self {
+        case .titles: artifact == .title
+        case .feedback: true
+        case .audience: artifact != .outline  // an outline is for the author, not readers
+        case .ideas, .polish, .simplify: artifact != .title
+        }
     }
 }
 
@@ -45,9 +52,11 @@ public enum Prompts {
     static let itemSchema = """
     {"type":"object","properties":{\
     "kind":{"type":"string","enum":["feedback","idea","edit","title"]},\
-    "artifact":{"type":"string","enum":["core","outline","post","blurb"]},\
+    "artifact":{"type":"string","enum":["core","outline","post","title","blurb"]},\
     "text":{"type":"string"},"anchor":{"type":"string"},\
-    "before":{"type":"string"},"after":{"type":"string"}},\
+    "before":{"type":"string"},"after":{"type":"string"},\
+    "note":{"type":"object","properties":{"good":{"type":"string"},"bad":{"type":"string"},\
+    "perceived":{"type":"string"}}}},\
     "required":["kind","text"]}
     """
 
@@ -61,6 +70,19 @@ public enum Prompts {
     """
 
     // MARK: System
+
+    public static let nameSchema = #"{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}"#
+
+    public static let nameSystem = "You give drafts short working names for the author's list of posts."
+
+    /// Asks for a working name for the post list and folder (not the published title).
+    public static func namePrompt(_ ctx: PostContext) -> String {
+        context(PostContext(texts: ctx.texts, notes: ctx.notes, voice: "", audience: "", items: [])) + """
+
+        Give this draft a short, specific working name: 2–6 words, sentence case, in the draft's language, \
+        no quotes and no trailing punctuation. It should tell the author at a glance what the piece is about.
+        """
+    }
 
     public static func system(_ ctx: PostContext) -> String {
         """
@@ -82,9 +104,9 @@ public enum Prompts {
         against this audience, and point out where it drifts from the author's own voice or values. \
         Never push the author toward a generic voice.
 
-        A piece consists of artifacts: core (its core message), outline, post (the actual text; \
-        its first-line "# heading" is the title), and blurb (a short announcement / hook for \
-        social media such as Nostr or X). Some may be empty.
+        A piece consists of artifacts: core (its core message), outline, post (the body, the actual \
+        text; its first-line "# heading" is the title), title (that heading on its own, without "#"), \
+        and blurb (a short announcement / hook for social media such as Nostr or X). Some may be empty.
 
         You answer with structured items. Item kinds:
         - feedback: a point for the author to consider. Optional "anchor": a short exact quote, copied \
@@ -92,8 +114,9 @@ public enum Prompts {
         - idea: an option for the author to pick (a hook, angle, outline, core message, blurb…). "text" \
         is the complete option itself, ready to use, with no preamble. Never use an idea item for \
         commentary or caveats; if you have a concern, make it a separate feedback item.
-        - title: a title candidate for the post (artifact "post"). "text" is just the title: no "#", \
-        no quotes.
+        - title: a title candidate for the post (artifact "title"). "text" is just the title: no "#", \
+        no quotes. "note" is a quick, honest take, one short sentence each: "good" (why it works), \
+        "bad" (its weakness or risk), "perceived" (how the audience would likely read or react to it).
         - edit: a concrete change. "before" is an exact verbatim substring of the target artifact that \
         occurs exactly once (as short as possible while unique, never spanning paragraphs); "after" is \
         its replacement; "text" is a one-line rationale. For an empty artifact use before = "".
@@ -117,7 +140,8 @@ public enum Prompts {
         return s
     }
 
-    static func history(_ items: [Item]) -> String {
+    static func history(_ all: [Item]) -> String {
+        let items = all.filter { $0.kind != .discussion }  // the author's own conversations aren't suggestions
         func line(_ i: Item) -> String {
             var l = "- [\(i.artifact.rawValue)/\(i.kind.rawValue)] \(i.text)"
             if i.kind == .edit, let b = i.before, let a = i.after { l += " (\"\(b)\" → \"\(a)\")" }
@@ -140,7 +164,7 @@ public enum Prompts {
 
     // MARK: Tasks
 
-    public static func task(_ action: AIAction, _ artifact: Artifact) -> String {
+    public static func task(_ action: AIAction, _ artifact: Artifact, selection: String? = nil) -> String {
         switch (action, artifact) {
         case (.feedback, .post):
             return """
@@ -153,6 +177,17 @@ public enum Prompts {
             return """
             Give feedback on the \(artifact.longLabel), judged against the rest of the piece and the \
             audience. 1–5 feedback items targeting "\(artifact.rawValue)"; no edits.
+            """
+        case (.audience, _):
+            return """
+            Give audience feedback on the \(artifact.longLabel): read it as a typical member of the \
+            audience described above would (if it isn't described, infer the most likely audience from the \
+            piece and say who you assumed in the first item). Report their perception, not your editorial \
+            opinion: their first impression, whether they'd keep reading (and where they'd lose interest), \
+            what they'd misread, find unclear, already know, or push back on, what resonates, and whether \
+            they'd share or reply. Phrase points from the reader's side ("A reader here would…"). \
+            2–6 feedback items targeting "\(artifact.rawValue)", anchored to the text they react to where \
+            possible; no edits.
             """
         case (.ideas, .post):
             return """
@@ -169,10 +204,14 @@ public enum Prompts {
             Propose 2–3 alternative outlines as markdown bullet lists, each following a different \
             structure, using the author's material. Idea items targeting "outline".
             """
-        case (.titles, _):
+        case (.titles, _), (.ideas, .title):
             return """
-            Propose 6–8 title options for the post in varied styles (plain, provocative, question, \
-            playful), true to its core message. No clickbait clichés. Items of kind "title" targeting "post".
+            Propose 6–8 title options for the post. Read the full body first. If the author wrote a core \
+            message, every title must carry that message; otherwise use the strongest core message you find \
+            in the body. A title should promise exactly what the body delivers, nothing it doesn't. Vary the \
+            styles (plain, provocative, question, playful), stay in the author's voice and the body's \
+            language, and avoid clickbait clichés. Items of kind "title" targeting "title", each with a \
+            "note": why it's good, why it's bad, and how this audience would likely perceive it.
             """
         case (.ideas, .blurb):
             return """
@@ -186,23 +225,45 @@ public enum Prompts {
             only. Don't change meaning, voice, or structure. One edit item per distinct fix, targeting \
             "\(artifact.rawValue)". If there's nothing to fix, return no items.
             """
+        case (.simplify, _):
+            let scope = selection.map {
+                "only this passage of the \(artifact.longLabel) (leave everything outside it untouched):\n<passage>\n\($0)\n</passage>\n"
+            } ?? "the \(artifact.longLabel)."
+            return """
+            Simplify \(scope)
+            Make it plainer and easier to read: shorter sentences, simpler words, less jargon and hedging, \
+            cut redundancy and filler. Keep the meaning, the author's voice, and every point they make. \
+            One edit item per change (a sentence or two at a time), targeting "\(artifact.rawValue)". \
+            If it's already simple, return no items.
+            """
         }
     }
 
-    public static func actionPrompt(_ action: AIAction, _ artifact: Artifact, _ ctx: PostContext) -> String {
-        context(ctx) + "\n<task>\n" + task(action, artifact) + "\n</task>"
+    public static func actionPrompt(_ action: AIAction, _ artifact: Artifact, _ ctx: PostContext,
+                                    selection: String? = nil) -> String {
+        context(ctx) + "\n<task>\n" + task(action, artifact, selection: selection) + "\n</task>"
     }
 
     // MARK: Threads
 
     static let threadRules = """
-    Reply conversationally in "reply" (concise; it's a chat). If the author asks for options, return \
-    them as idea items (title options as title items). When proposing a concrete change to the text, return it as edit items whose \
-    "before" matches the current text exactly. Otherwise return no items.
+    Reply conversationally in "reply" (concise; it's a chat). Anything the author could accept (an \
+    option, a suggestion, a rewrite, a title) must be an edit item they can apply: "before" copied \
+    exactly from the current text of the artifact it targets, "after" its replacement. Several \
+    alternatives for the same passage are separate edit items with the same "before". A title change \
+    targets "title" (before = the current title, or "" if there is none). To fill an empty artifact use \
+    before = "". Never use idea or title items here. If nothing is concrete enough to apply, return no items.
     """
 
     public static func threadOpening(item: Item, message: String, ctx: PostContext) -> String {
         var s = context(ctx)
+        if item.kind == .discussion {
+            s += "\n<discussion_topic>\nThe author wants to talk about the \(item.artifact.longLabel)"
+            if let a = item.anchor { s += ", specifically this passage:\n\"\(a)\"\n" } else { s += ".\n" }
+            s += "Edit items should target \"\(item.artifact.rawValue)\" unless the author asks about another part.\n"
+            s += "</discussion_topic>\n\n\(threadRules)\n\n<author_message>\n\(message)\n</author_message>"
+            return s
+        }
         s += "\n<discussion_topic>\nThe author wants to discuss this \(item.kind.rawValue) on the \(item.artifact.longLabel):\n"
         s += item.text + "\n"
         if let a = item.anchor { s += "Referring to: \"\(a)\"\n" }

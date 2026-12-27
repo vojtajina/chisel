@@ -59,13 +59,16 @@ func tempDir() -> URL {
         #expect(PostTitle.set("New", in: "Body\n") == "# New\n\nBody\n")
         #expect(PostTitle.set("\"Quoted\"", in: "") == "# Quoted\n")
         #expect(PostTitle.set("# Hashed", in: "## Section\ntext") == "# Hashed\n\n## Section\ntext\n")
+        #expect(PostTitle.remove(from: "# Old\n\nBody\n") == "Body\n")
+        #expect(PostTitle.remove(from: "Body\n") == "Body\n")
     }
 
     @Test func legacyArtifactNamesDecode() throws {
         let json = #"["title","nostr","post","blurb","core"]"#
         let a = try JSONCoding.decoder.decode([Artifact].self, from: Data(json.utf8))
-        #expect(a == [.post, .blurb, .post, .blurb, .core])
-        #expect(Artifact.allCases == [.core, .outline, .post, .blurb])
+        #expect(a == [.title, .blurb, .post, .blurb, .core])
+        #expect(Artifact.allCases == [.core, .outline, .post, .title, .blurb])
+        #expect(Artifact.title.fileName == "post.md", "the title is post.md's H1")
     }
 }
 
@@ -121,7 +124,7 @@ func tempDir() -> URL {
         store.ensureContextFiles()  // creates _context, which must not be listed
         let posts = store.listPosts()
         #expect(posts.map(\.folder) == [new.folder, old.folder])
-        #expect(posts.map(\.displayTitle) == [new.name, "Old one"])
+        #expect(posts.map(\.displayTitle) == ["New", "Old one"])
     }
 
     @Test func contextFilesSeededAndTemplateCountsAsEmpty() throws {
@@ -204,5 +207,32 @@ func tempDir() -> URL {
     @Test func errorIsThrown() {
         let json = #"{"session_id":"x","is_error":true,"result":"Not logged in"}"#
         #expect(throws: ClaudeError.self) { try ClaudeRunner.decode(ItemsResponse.self, from: Data(json.utf8)) }
+    }
+}
+
+@Suite struct SchemaTests {
+    @Test func schemasAreValidJSON() throws {
+        for s in [Prompts.itemsSchema, Prompts.threadSchema, Prompts.nameSchema] {
+            _ = try JSONSerialization.jsonObject(with: Data(s.utf8))
+        }
+    }
+}
+
+@Suite struct AudiencePromptTests {
+    @Test func audienceFeedbackAppliesAndAsksForReaderPerception() {
+        #expect(AIAction.audience.applies(to: .post) && AIAction.audience.applies(to: .title))
+        #expect(!AIAction.audience.applies(to: .outline))
+        let t = Prompts.task(.audience, .blurb)
+        #expect(t.contains("audience") && t.contains("targeting \"blurb\""))
+    }
+}
+
+@Suite struct SimplifyPromptTests {
+    @Test func scopesToSelectionWhenGiven() {
+        let whole = Prompts.task(.simplify, .post)
+        #expect(whole.contains("Simplify the body"))
+        #expect(!whole.contains("<passage>"))
+        let part = Prompts.task(.simplify, .post, selection: "A rather convoluted sentence.")
+        #expect(part.contains("<passage>\nA rather convoluted sentence.\n</passage>"))
     }
 }

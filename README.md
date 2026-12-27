@@ -3,8 +3,21 @@
 A minimal Mac app for developing blog posts and essays with Claude, on top of your Obsidian vault.
 Write in Chisel or in Obsidian (same files, live reload); Chisel adds structured AI review.
 
+## Why
+
+Chisel is for people who have ideas but find writing them up painful, especially the editing it
+takes to make an idea crisp. Editing is hundreds of small decisions, and it's easy to lose the core
+message along the way. It's also hard to tell when a piece is ready to ship.
+
+So Chisel should be a **workflow more than an app**. It guides you from a raw idea to a finished
+post: it keeps the core message in view, turns editing into small decisions you can make one at a
+time, and helps you see when the piece is done. It should never get restrictive: you can always just
+write, skip steps, or go back. Every feature should be judged by whether it makes that process less
+painful.
+
 ⌘N (or the pencil at top left) opens a blank post ready for typing. Click the post title in the
-toolbar to search and switch between all posts in the vault. Every tab is always editable: click and type. Claude's
+toolbar to search and switch between all posts in the vault. Tabs: Core, Outline, Body, Title, Blurb.
+The Title tab edits the body's first-line `# H1`, so post.md stays a complete post. Every tab is always editable: click and type. Claude's
 feedback shows as dotted underlines and pending edits as soft red highlights (hover for the
 suggestion); click one to see it in the side panel. Untouched new posts are discarded when you move on.
 
@@ -32,16 +45,21 @@ Each post is a folder in `<vault>/Writing/`:
 
 ```
 2026-11-28-some-idea/
-  core.md outline.md post.md blurb.md   # your content; the title is post.md's first-line `# H1`
+  core.md outline.md post.md blurb.md   # your content; post.md is the Body, its first-line `# H1` the Title
   notes.md                                       # optional raw notes, sent as context
   meta.json  items.json  threads/<id>.md         # Chisel's metadata
 ```
 
 Everything Claude produces is an **item**: feedback, an idea, or an edit. You can:
 
-- **Accept** it. Feedback becomes a TODO. A title becomes post.md's `# H1`. A core message, outline or blurb idea gets written into its file. An edit gets applied.
-- **Reject** it, optionally with a reason. Claude sees rejections on later runs and won't repeat them.
-- **Discuss** it in a thread. Options come back as ideas, and concrete changes come back as edit hunks. Applying a hunk also resolves the TODO it came from.
+- **Accept** it. A title becomes post.md's `# H1`. A core message, outline or blurb idea gets written into its file. An edit gets applied. Feedback is marked **Done** once you've addressed it.
+- **Reject** it (✕), optionally with a reason. Claude sees rejections on later runs and won't repeat them.
+- **Discuss** it in a thread. Anything Claude offers there that you could accept (options, rewrites, titles) comes back as a diff; **Apply** writes it into the text. Alternatives for the same passage are separate diffs, and applying one dismisses the rest. Applying the last open diff resolves the feedback it came from.
+
+The side panel lists only what's still waiting on you. Resolved items leave it (history keeps them).
+**Clear All** removes every unresolved item on the current tab.
+The chat box at the bottom of the panel starts your own discussion about the current tab, or about
+the text selected in the editor. Claude can answer with options and edits there too; **Close** ends it.
 
 Older posts with `title.md`/`nostr.md` are migrated automatically when opened.
 
@@ -51,8 +69,8 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 
 | | |
 |---|---|
-| ⌘1–⌘4 | Core / Outline / Post / Blurb |
-| ⇧⌘F, ⇧⌘I, ⇧⌘T, ⇧⌘P | Feedback, Ideas/Suggest, Suggest titles, Polish |
+| ⌘1–⌘5 | Core / Outline / Body / Title / Blurb |
+| ⇧⌘F, ⇧⌘A, ⇧⌘I, ⇧⌘T, ⇧⌘P | Feedback, Audience feedback, Ideas/Suggest, Suggest titles, Polish |
 | ⌘I | Toggle items drawer |
 | ⇧⌘E | Open current tab in Obsidian |
 | ⌘N / ⌘O | New / open post |

@@ -13,6 +13,7 @@ public struct ProposedItem: Codable, Hashable, Sendable {
     public var anchor: String?
     public var before: String?
     public var after: String?
+    public var note: TitleNote?
 
     public init(kind: ItemKind, artifact: Artifact? = nil, text: String, anchor: String? = nil, before: String? = nil, after: String? = nil) {
         self.kind = kind
@@ -26,6 +27,10 @@ public struct ProposedItem: Codable, Hashable, Sendable {
 
 public struct ItemsResponse: Codable, Sendable {
     public var items: [ProposedItem]
+}
+
+public struct NameResponse: Codable, Sendable {
+    public var name: String
 }
 
 public struct ThreadResponse: Codable, Sendable {
@@ -115,42 +120,21 @@ public struct ClaudeRunner: Sendable {
         }
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: path)
-                p.arguments = args
-                p.currentDirectoryURL = cwd
                 var env = ProcessInfo.processInfo.environment
                 let home = FileManager.default.homeDirectoryForCurrentUser.path
                 env["PATH"] = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin",
                                env["PATH"] ?? ""].joined(separator: ":")
-                p.environment = env
-                let inPipe = Pipe(), outPipe = Pipe(), errPipe = Pipe()
-                p.standardInput = inPipe
-                p.standardOutput = outPipe
-                p.standardError = errPipe
+                let result: (status: Int32, out: Data, err: Data)
                 do {
-                    try p.run()
+                    result = try Subprocess.run(path, args, cwd: cwd, environment: env, stdin: stdin)
                 } catch {
                     cont.resume(throwing: ClaudeError(message: "Couldn't start claude: \(error.localizedDescription)"))
                     return
                 }
-                inPipe.fileHandleForWriting.write(Data(stdin.utf8))
-                try? inPipe.fileHandleForWriting.close()
-
-                var errData = Data()
-                let group = DispatchGroup()
-                group.enter()
-                DispatchQueue.global().async {
-                    errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-                    group.leave()
-                }
-                let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-                group.wait()
-                p.waitUntilExit()
-
-                if p.terminationStatus != 0, outData.isEmpty {
+                let outData = result.out, errData = result.err
+                if result.status != 0, outData.isEmpty {
                     let msg = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-                    cont.resume(throwing: ClaudeError(message: msg.isEmpty ? "claude exited with \(p.terminationStatus)" : msg))
+                    cont.resume(throwing: ClaudeError(message: msg.isEmpty ? "claude exited with \(result.status)" : msg))
                 } else {
                     cont.resume(returning: outData)
                 }

@@ -16,6 +16,7 @@ struct RootView: View {
             }
         }
         .overlay(alignment: .bottom) { NoticeView() }
+        .background(ToolbarLock())
         .alert("Keep a history of your vault?", isPresented: $model.askGitInit) {
             Button("Enable History") { model.enableHistory() }
             Button("Not Now", role: .cancel) { model.declineHistory() }

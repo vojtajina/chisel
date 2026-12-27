@@ -4,7 +4,8 @@ import Observation
 /// One open post: its artifacts, items and threads, plus every action you can take on them.
 @MainActor @Observable
 public final class PostDocument {
-    public let paths: PostPaths
+    /// Changes when the post is renamed (its folder moves).
+    public private(set) var paths: PostPaths
     public let store: VaultStore
     public var git: GitHistory?
     public var runner: ClaudeRunner
@@ -20,6 +21,9 @@ public final class PostDocument {
     public var lastError: String?
     /// Called when a run produced new items for an artifact.
     @ObservationIgnored public var onNewItems: ((Artifact) -> Void)?
+    /// Name the post automatically once it has enough content (the app turns this on).
+    @ObservationIgnored public var autoNames = false
+    @ObservationIgnored private var autoNameTried = false
 
     public init(paths: PostPaths, store: VaultStore, git: GitHistory?, runner: ClaudeRunner) {
         self.paths = paths
@@ -72,10 +76,13 @@ public final class PostDocument {
 
     /// Re-reads everything from disk (cheap; called on any file change in the folder).
     public func reload() {
-        for a in Artifact.allCases {
+        for a in Artifact.allCases where a != .title {
             let t = VaultStore.read(paths.url(a))
             if texts[a] != t { texts[a] = t }
         }
+        // Keep what's being typed in the Title tab (e.g. a trailing space) unless the H1 really changed.
+        let h1 = PostTitle.extract(texts[.post, default: ""]) ?? ""
+        if h1 != texts[.title, default: ""].trimmingCharacters(in: .whitespaces) { texts[.title] = h1 }
         let n = VaultStore.read(paths.notes)
         if n != notes { notes = n }
         if let m = VaultStore.readJSON(PostMeta.self, from: paths.meta), m != meta { meta = m }
@@ -85,6 +92,7 @@ public final class PostDocument {
             if parsed.count >= threads[id, default: []].count, parsed != threads[id] { threads[id] = parsed }
         }
         revalidateEdits()
+        autoNameIfReady()
     }
 
     /// Marks edits stale when the author changed the text under them (and un-stales them if it's back).
@@ -100,9 +108,12 @@ public final class PostDocument {
 
     // MARK: Queries
 
+    /// The name, else the H1, else the day the post was started.
     public var displayTitle: String {
-        PostTitle.extract(texts[.post, default: ""]) ?? paths.name
+        PostName.resolve(meta: meta, post: text(.post), folder: paths.name) ?? PostName.dateLabel(meta.createdAt)
     }
+
+    public var isUntitled: Bool { PostName.resolve(meta: meta, post: text(.post), folder: paths.name) == nil }
 
     public func text(_ a: Artifact) -> String { texts[a, default: ""] }
 
@@ -113,7 +124,7 @@ public final class PostDocument {
     /// Nothing written and nothing asked yet: safe to discard.
     public var isPristine: Bool {
         Artifact.allCases.allSatisfy(isEmpty) && notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && items.isEmpty
+            && items.isEmpty && meta.name == nil
     }
 
     public func item(_ id: String) -> Item? { items.first { $0.id == id } }
@@ -127,9 +138,11 @@ public final class PostDocument {
     public func activeCount(_ a: Artifact) -> Int { topLevelItems(a).filter(\.isActive).count }
 
     /// Open edits and anchored open/todo feedback for an artifact — what the text view decorates.
+    /// Options left in the thread of an already resolved item aren't shown.
     public func decorations(_ a: Artifact) -> [Item] {
         items.filter { $0.artifact == a && ($0.status == .open || $0.status == .todo) &&
-            ($0.kind == .edit || $0.anchor?.isEmpty == false) }
+            ($0.kind == .edit || $0.anchor?.isEmpty == false) &&
+            ($0.parentId.map { item($0)?.isActive == true } ?? true) }
     }
 
     public func isBusy(_ a: Artifact) -> Bool {
@@ -147,15 +160,18 @@ public final class PostDocument {
         var message = ""
 
         switch item.kind {
+        case .discussion:
+            item.status = .done
+            message = "\(item.artifact.rawValue): close discussion \(Self.short(item.text))"
         case .feedback:
             item.status = .todo
             message = "\(item.artifact.rawValue): todo \(Self.short(item.text))"
         case .title:
             do {
-                try writeText(PostTitle.set(item.text, in: text(.post)), to: .post)
+                try writeText(item.text, to: .title)
             } catch { lastError = error.localizedDescription; return }
             item.status = .done
-            touched.append(.post)
+            touched.append(.title)
             message = "post: title \(Self.short(item.text))"
             resolveParent(of: item)
         case .idea:
@@ -179,6 +195,16 @@ public final class PostDocument {
                 item.status = .done
                 touched.append(item.artifact)
                 message = "\(item.artifact.rawValue): apply edit \(Self.short(item.text))"
+                // Other options for the same passage are now moot.
+                if let pid = item.parentId {
+                    for i in items.indices where items[i].id != item.id && items[i].parentId == pid
+                        && items[i].kind == .edit && items[i].isActive
+                        && items[i].artifact == item.artifact && items[i].before == item.before {
+                        items[i].status = .rejected
+                        items[i].rejectReason = "picked another option"
+                        items[i].resolvedAt = Date()
+                    }
+                }
             } catch {
                 item.status = .stale
                 items[idx] = item
@@ -193,10 +219,13 @@ public final class PostDocument {
         save(message: message, artifacts: touched)
     }
 
-    /// An accepted change resolves the feedback it was discussed under.
+    /// An accepted change resolves the feedback it was discussed under, once no other option
+    /// proposed in that thread is still waiting.
     private func resolveParent(of item: Item) {
         if let pid = item.parentId, let pidx = items.firstIndex(where: { $0.id == pid }),
-           items[pidx].status == .todo || items[pidx].status == .open {
+           items[pidx].status == .todo || items[pidx].status == .open,
+           items[pidx].kind != .discussion,  // a chat stays until the author closes it
+           !items.contains(where: { $0.parentId == pid && $0.id != item.id && $0.isActive }) {
             items[pidx].status = .done
             items[pidx].resolvedAt = Date()
         }
@@ -224,6 +253,28 @@ public final class PostDocument {
         revalidateEdits()
     }
 
+    /// Removes every unresolved item on an artifact, with its thread and the options proposed in it.
+    /// Resolved items stay, so Claude still knows what was rejected or done. History keeps the rest.
+    public func clearItems(_ a: Artifact) {
+        let cleared = Set(topLevelItems(a).filter(\.isActive).map(\.id))
+        // Also leftovers proposed in the thread of an item that's already resolved.
+        let leftovers = Set(items.filter { i in
+            i.artifact == a && i.isActive && i.parentId.map { item($0)?.isActive != true } == true
+        }.map(\.id))
+        guard !cleared.isEmpty || !leftovers.isEmpty else { return }
+        var removedThreads: [URL] = []
+        for id in cleared {
+            threads[id] = nil
+            let url = paths.thread(id)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+                removedThreads.append(url)
+            }
+        }
+        items.removeAll { cleared.contains($0.id) || leftovers.contains($0.id) || $0.parentId.map(cleared.contains) == true }
+        save(message: "items: clear \(a.rawValue) (\(cleared.count))", extra: removedThreads)
+    }
+
     private func update(_ id: String, message: String, _ change: (inout Item) -> Void) {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[idx])
@@ -237,6 +288,65 @@ public final class PostDocument {
         save(message: "meta: stage \(stage.rawValue)")
     }
 
+    // MARK: Name
+
+    /// Renames the post and moves its folder to `yyyy-MM-dd-<slug>` so the vault stays readable.
+    public func rename(to raw: String) {
+        let name = PostName.clean(raw)
+        guard !name.isEmpty, name != meta.name else { return }
+        meta.name = name
+        var moved: [URL] = []
+        let slug = VaultStore.slugify(name)
+        if !slug.isEmpty {
+            let fm = FileManager.default
+            let df = DateFormatter()
+            df.locale = Locale(identifier: "en_US_POSIX")
+            df.dateFormat = "yyyy-MM-dd"
+            let base = "\(PostName.datePrefix(paths.name) ?? df.string(from: meta.createdAt))-\(slug)"
+            let parent = paths.folder.deletingLastPathComponent()
+            var candidate = base, n = 2
+            while candidate != paths.name, fm.fileExists(atPath: parent.appendingPathComponent(candidate).path) {
+                candidate = "\(base)-\(n)"
+                n += 1
+            }
+            if candidate != paths.name {
+                let target = parent.appendingPathComponent(candidate, isDirectory: true)
+                do {
+                    try fm.moveItem(at: paths.folder, to: target)
+                    moved = [paths.folder, target]
+                    paths = PostPaths(folder: target)
+                } catch {
+                    lastError = "Couldn't rename the folder: \(error.localizedDescription)"
+                }
+            }
+        }
+        save(message: "rename: \(Self.short(name))", extra: moved)
+    }
+
+    /// Once there's enough to go on, names an untitled post: from its H1 if it has one, else by asking Claude.
+    public func autoNameIfReady() {
+        guard autoNames, !autoNameTried, meta.name == nil, PostName.fromFolder(paths.name) == nil else { return }
+        let words = [Artifact.core, .outline, .post].map { PostName.wordCount(text($0)) }.reduce(0, +)
+        guard words >= PostName.autoNameWords else { return }
+        autoNameTried = true
+        if let h1 = PostTitle.extract(text(.post)) {
+            rename(to: h1)
+            return
+        }
+        var quick = runner
+        quick.model = "haiku"  // a name doesn't need a big model
+        let prompt = Prompts.namePrompt(context())
+        busy.insert("name")
+        Task { [weak self] in
+            let result = try? await quick.run(NameResponse.self, prompt: prompt, system: Prompts.nameSystem,
+                                              schema: Prompts.nameSchema)
+            guard let self else { return }
+            self.busy.remove("name")
+            // The author may have named it meanwhile.
+            if let name = result?.value.name, self.meta.name == nil { self.rename(to: name) }
+        }
+    }
+
     // MARK: Claude
 
     public func context() -> PostContext {
@@ -244,7 +354,8 @@ public final class PostDocument {
                     audience: store.audienceText(), items: items)
     }
 
-    public func run(_ action: AIAction, on artifact: Artifact) async {
+    /// `selection`: an exact passage of the artifact to limit the action to (used by simplify).
+    public func run(_ action: AIAction, on artifact: Artifact, selection: String? = nil) async {
         let key = "\(action.rawValue).\(artifact.rawValue)"
         guard !busy.contains(key) else { return }
         busy.insert(key)
@@ -254,7 +365,7 @@ public final class PostDocument {
         do {
             let (_, response) = try await runner.run(
                 ItemsResponse.self,
-                prompt: Prompts.actionPrompt(action, artifact, ctx),
+                prompt: Prompts.actionPrompt(action, artifact, ctx, selection: selection),
                 system: Prompts.system(ctx),
                 schema: Prompts.itemsSchema)
             let new = makeItems(response.items, defaultArtifact: artifact, parentId: nil)
@@ -268,13 +379,16 @@ public final class PostDocument {
 
     /// Turns Claude's proposals into items, dropping malformed edits and flagging ones that don't apply.
     func makeItems(_ proposed: [ProposedItem], defaultArtifact: Artifact, parentId: String?) -> [Item] {
-        proposed.compactMap { p in
-            let artifact = p.kind == .title ? .post : (p.artifact ?? defaultArtifact)
+        // In a thread, whatever the author can accept is an explicit diff.
+        let proposed = parentId == nil ? proposed : proposed.compactMap { asEdit($0, defaultArtifact: defaultArtifact) }
+        return proposed.compactMap { p in
+            let artifact = p.kind == .title ? .title : (p.artifact ?? defaultArtifact)
             var item = Item(artifact: artifact, kind: p.kind, text: p.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             anchor: p.anchor?.isEmpty == true ? nil : p.anchor, parentId: parentId)
             if p.kind == .title {
                 item.text = item.text.trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces))
                 item.anchor = nil
+                item.titleNote = p.note?.isEmpty == false ? p.note : nil
             }
             if p.kind == .edit {
                 guard let after = p.after else { return nil }
@@ -290,6 +404,26 @@ public final class PostDocument {
         }
     }
 
+    /// Turns a thread's title or idea into an edit of the text it would replace (nil if it can't be one).
+    private func asEdit(_ p: ProposedItem, defaultArtifact: Artifact) -> ProposedItem? {
+        let target: Artifact
+        switch p.kind {
+        case .edit, .feedback, .discussion: return p
+        case .title: target = .title
+        case .idea:
+            target = p.artifact ?? defaultArtifact
+            if target == .post { return p }  // an angle for the whole body isn't a diff
+        }
+        let current = text(target)
+        let after = p.kind == .title
+            ? p.text.trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespacesAndNewlines))
+            : p.text.trimmingCharacters(in: .whitespacesAndNewlines) + (target == .title ? "" : "\n")
+        let empty = current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var e = ProposedItem(kind: .edit, artifact: target, text: "", before: empty ? "" : current, after: after)
+        if empty && !current.isEmpty { e.before = nil }  // whitespace-only: can't diff, drop
+        return e.before == nil ? nil : e
+    }
+
     // MARK: Threads
 
     public func messages(for itemId: String) -> [ThreadMessage] { threads[itemId] ?? [] }
@@ -298,6 +432,20 @@ public final class PostDocument {
     public func loadThread(_ itemId: String) {
         guard threads[itemId] == nil else { return }
         threads[itemId] = ThreadTranscript.parse(VaultStore.read(paths.thread(itemId)))
+    }
+
+    /// Starts a conversation about an artifact, or about `passage` in it. Returns the new item's id;
+    /// the first message is sent by `send(_:in:)`.
+    public func startDiscussion(_ message: String, on artifact: Artifact, about passage: String?) -> String? {
+        let text = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let anchor = passage.flatMap { p in
+            p.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !self.text(artifact).contains(p) ? nil : p
+        }
+        let item = Item(artifact: artifact, kind: .discussion, text: text, anchor: anchor)
+        items.append(item)
+        save(message: "\(artifact.rawValue): discuss \(Self.short(text))")
+        return item.id
     }
 
     public func send(_ message: String, in itemId: String) async {
@@ -389,7 +537,8 @@ public final class PostDocument {
 
     public func content(at rev: Revision, _ a: Artifact) async -> String {
         guard let git else { return "" }
-        return (try? await git.content(at: rev.hash, path: store.relativePath(paths.url(a)))) ?? ""
+        let file = (try? await git.content(at: rev.hash, path: store.relativePath(paths.url(a)))) ?? ""
+        return a == .title ? PostTitle.extract(file) ?? "" : file
     }
 
     public func restore(_ rev: Revision, _ a: Artifact) async {
@@ -412,14 +561,27 @@ public final class PostDocument {
         do {
             try writeText(text, to: a)
             revalidateEdits()
+            autoNameIfReady()
         } catch {
             lastError = error.localizedDescription
         }
     }
 
     private func writeText(_ text: String, to a: Artifact) throws {
-        try VaultStore.write(text, to: paths.url(a))
-        texts[a] = text
+        guard a == .title else {
+            try VaultStore.write(text, to: paths.url(a))
+            texts[a] = text
+            if a == .post { texts[.title] = PostTitle.extract(text) ?? "" }
+            return
+        }
+        // The title is post.md's H1.
+        let line = text.split(separator: "\n").first.map(String.init) ?? ""
+        let post = self.text(.post)
+        let updated = line.trimmingCharacters(in: .whitespaces).isEmpty
+            ? PostTitle.remove(from: post) : PostTitle.set(line, in: post)
+        if updated != post { try VaultStore.write(updated, to: paths.url(.post)) }
+        texts[.post] = updated
+        texts[.title] = line
     }
 
     /// Persists items + meta and commits them together with any touched files.

@@ -50,7 +50,9 @@ struct PostView: View {
 
                     Menu {
                         ForEach(AIAction.allCases.filter { $0.applies(to: model.artifact) }, id: \.self) { action in
-                            Button(action.label(for: model.artifact)) { model.run(action) }
+                            let label = action == .simplify && model.editorSelection != nil
+                                ? "Simplify Selection" : action.label(for: model.artifact)
+                            Button(label) { model.run(action) }
                         }
                     } label: {
                         if doc.isBusy(model.artifact) {
@@ -124,46 +126,85 @@ private struct TabButton: View {
     }
 }
 
-/// The post title in the toolbar; click it to switch to another post.
+/// The post name in the toolbar. Click it (or the chevron) to switch posts; double-click it to rename.
 struct PostSwitcher: View {
     @Environment(AppModel.self) private var model
     let doc: PostDocument
     @State private var open = false
     @State private var hovering = false
+    @State private var editing = false
+    @State private var draft = ""
+    @FocusState private var fieldFocused: Bool
 
     var body: some View {
-        Button { open.toggle() } label: {
-            HStack(spacing: 5) {
+        HStack(spacing: 2) {
+            if editing {
+                TextField("Post name", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .semibold))
+                    .focused($fieldFocused)
+                    .frame(width: 320)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.6)))
+                    .onSubmit { commit() }
+                    .onExitCommand { editing = false }
+                    .onChange(of: fieldFocused) { _, focused in if !focused && editing { commit() } }
+            } else {
                 Text(doc.displayTitle)
                     .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(doc.isUntitled ? .secondary : .primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: 260, alignment: .leading)
+                    .frame(maxWidth: 380, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
+                    .padding(.leading, 8)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) { startEditing() }
+                    .onTapGesture { open.toggle() }
+                    .help("Click to switch post, double-click to rename")
+            }
+            Button { open.toggle() } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(hovering || open ? 0.08 : 0)))
-            .contentShape(RoundedRectangle(cornerRadius: 7))
+            .buttonStyle(.plain)
+            .help("Switch post")
         }
-        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color.primary.opacity(!editing && (hovering || open) ? 0.08 : 0)))
         .onHover { hovering = $0 }
-        .help("Switch post")
+        .onChange(of: doc.paths) { _, _ in model.postMoved() }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             PostPicker(
                 current: doc.paths.folder,
                 onPick: { folder in open = false; model.open(folder) },
-                onNew: { open = false; model.newPost() },
                 onOpenFolder: {
                     open = false
                     DispatchQueue.main.async { model.showOpenPanel() }
                 })
         }
+    }
+
+    private func startEditing() {
+        open = false
+        draft = doc.isUntitled ? "" : doc.displayTitle
+        editing = true
+        DispatchQueue.main.async { fieldFocused = true }
+    }
+
+    private func commit() {
+        editing = false
+        model.renamePost(draft)
     }
 }
 
@@ -171,7 +212,6 @@ struct PostPicker: View {
     @Environment(AppModel.self) private var model
     let current: URL
     let onPick: (URL) -> Void
-    let onNew: () -> Void
     let onOpenFolder: () -> Void
     @State private var query = ""
     @State private var posts: [PostSummary] = []
@@ -211,7 +251,6 @@ struct PostPicker: View {
             }
             Divider()
             HStack {
-                Button("New Post", action: onNew)
                 Spacer()
                 Button("Open Folder…", action: onOpenFolder)
             }

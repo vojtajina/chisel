@@ -46,15 +46,18 @@ struct AppCommands: Commands {
             Divider()
             Button("Feedback") { model.run(.feedback) }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
+            Button("Audience Feedback") { model.run(.audience) }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
             Button("Ideas / Suggest") { model.run(.ideas) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
             Button("Suggest Titles") {
-                model.artifact = .post
+                model.artifact = .title
                 model.run(.titles)
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
             Button("Polish") { model.run(.polish) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Simplify") { model.run(.simplify) }
             Divider()
             Button("Open in Obsidian") { model.openInObsidian() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])

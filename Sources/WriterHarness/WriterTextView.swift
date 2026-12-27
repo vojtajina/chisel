@@ -9,9 +9,13 @@ struct WriterTextView: NSViewRepresentable {
     let artifact: Artifact
     let decorations: [Item]
     let selectedId: String?
+    /// Changes when the side panel asks to bring the selected item's text into view.
+    var revealRequest = 0
     let placeholder: String
     let maxWidth: CGFloat
     let onSelectItem: (String) -> Void
+    /// Reports the selected text (nil when the selection is empty).
+    var onSelectionChange: (String?) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -69,6 +73,7 @@ struct WriterTextView: NSViewRepresentable {
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
         coordinator.flush()
+        coordinator.parent.onSelectionChange(nil)
     }
 
     // MARK: Coordinator
@@ -80,7 +85,7 @@ struct WriterTextView: NSViewRepresentable {
         /// What's on disk as far as this view knows.
         var saved = ""
         private var pendingSave: Task<Void, Never>?
-        private var lastRevealed: String?
+        private var lastReveal: Int?
 
         init(_ parent: WriterTextView) { self.parent = parent }
 
@@ -94,6 +99,20 @@ struct WriterTextView: NSViewRepresentable {
                 guard !Task.isCancelled else { return }
                 self?.save(text)
             }
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard let tv = textView else { return }
+            let range = tv.selectedRange()
+            let text = (tv.string as NSString).substring(with: range)
+            // An AI action on the selection needs the text it quotes to be saved.
+            if range.length > 0 { flush() }
+            parent.onSelectionChange(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text)
+        }
+
+        /// The title is one line: Return doesn't add another.
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            parent.artifact == .title && selector == #selector(NSResponder.insertNewline(_:))
         }
 
         func flush() {
@@ -136,15 +155,38 @@ struct WriterTextView: NSViewRepresentable {
             tv.typingAttributes = Styler.base
         }
 
-        /// Selecting an item in the side panel scrolls the text to it.
+        /// Clicking an item in the side panel centers its text in the editor and flashes it.
         func revealSelectionIfNeeded() {
-            guard parent.selectedId != lastRevealed else { return }
-            lastRevealed = parent.selectedId
-            guard let id = parent.selectedId, let tv = textView,
-                  let item = parent.decorations.first(where: { $0.id == id }),
-                  let range = Styler.range(of: item, in: tv.string) else { return }
-            tv.scrollRangeToVisible(range)
-            tv.showFindIndicator(for: range)
+            guard parent.revealRequest != lastReveal else { return }
+            let first = lastReveal == nil
+            lastReveal = parent.revealRequest
+            // A view created by switching tabs to the item isn't laid out yet; reveal on the next turn.
+            if first {
+                guard parent.revealRequest > 0 else { return }
+                DispatchQueue.main.async { [weak self] in self?.reveal() }
+            } else {
+                reveal()
+            }
+        }
+
+        private func reveal() {
+            guard let id = parent.selectedId, let tv = textView, let item = parent.doc.item(id),
+                  item.artifact == parent.artifact,
+                  let range = Styler.range(of: item, in: tv.string),
+                  let lm = tv.layoutManager, let container = tv.textContainer,
+                  let clip = tv.enclosingScrollView?.contentView else { return }
+            lm.ensureLayout(for: container)
+            let glyphs = lm.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+            var rect = lm.boundingRect(forGlyphRange: glyphs, in: container)
+            rect.origin.y += tv.textContainerOrigin.y
+            let y = max(0, min(rect.midY - clip.bounds.height / 2, tv.frame.height - clip.bounds.height))
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                clip.animator().setBoundsOrigin(NSPoint(x: 0, y: y))
+            } completionHandler: {
+                tv.enclosingScrollView?.reflectScrolledClipView(clip)
+                tv.showFindIndicator(for: range)
+            }
         }
     }
 }
@@ -219,11 +261,14 @@ enum Styler {
         let full = NSRange(location: 0, length: string.length)
         storage.beginEditing()
         storage.setAttributes(base, range: full)
+        if artifact == .title {
+            storage.addAttribute(.font, value: serif(32, .semibold), range: full)
+        }
 
         // Markdown, line by line.
         var inFence = false
         var seenContent = false
-        var location = 0
+        var location = artifact == .title ? string.length : 0  // the title is plain text
         while location < string.length {
             let lineRange = string.lineRange(for: NSRange(location: location, length: 0))
             let line = string.substring(with: lineRange)

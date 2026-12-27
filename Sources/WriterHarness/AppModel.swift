@@ -16,6 +16,10 @@ final class AppModel {
     var artifact: Artifact = .post
     var showItems = false
     var selectedItemId: String?
+    /// Bumped to ask the editor to scroll to the selected item's text (again, even if already selected).
+    var revealRequest = 0
+    /// Text currently selected in the main editor (nil when nothing is selected).
+    var editorSelection: String?
     var askGitInit = false
     /// Unsent reply text per thread (item id).
     var drafts: [String: String] = [:]
@@ -169,7 +173,9 @@ final class AppModel {
             guard let self else { return }
             if self.artifact == a { self.showItems = true }
         }
+        d.autoNames = true
         doc = d
+        d.autoNameIfReady()
         artifact = .post
         selectedItemId = nil
         drafts = [:]
@@ -187,6 +193,17 @@ final class AppModel {
         } catch {
             notice = "Couldn't create post: \(error.localizedDescription)"
         }
+    }
+
+    /// Renames the open post (and its folder).
+    func renamePost(_ name: String) {
+        doc?.rename(to: name)
+        postMoved()
+    }
+
+    /// The open post's folder was renamed (by the author or automatically).
+    func postMoved() {
+        if let doc { defaults.set(doc.paths.folder.path, forKey: "lastPost") }
     }
 
     /// Deletes the open post if nothing was ever written or asked in it.
@@ -221,13 +238,21 @@ final class AppModel {
     func run(_ action: AIAction) {
         guard let doc, action.applies(to: artifact) else { return }
         let a = artifact
+        let selection = action == .simplify ? editorSelection : nil
         showItems = true  // results land in the side panel; open it right away
-        Task { await doc.run(action, on: a) }
+        Task { await doc.run(action, on: a, selection: selection) }
     }
 
     func select(_ itemId: String?) {
         selectedItemId = itemId
         if itemId != nil { showItems = true }
+    }
+
+    /// Selects an item from the side panel and brings its text into view, switching tabs if needed.
+    func reveal(_ itemId: String) {
+        if let item = doc?.item(itemId), item.artifact != artifact { artifact = item.artifact }
+        select(itemId)
+        revealRequest += 1
     }
 
     func openInObsidian(_ a: Artifact? = nil) {

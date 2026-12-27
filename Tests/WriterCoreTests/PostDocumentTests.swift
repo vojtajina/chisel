@@ -47,6 +47,59 @@ struct FakeClaude {
                             runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
     }
 
+    @Test func renameMovesFolderAndKeepsHistory() async throws {
+        let paths = try store.createPost(date: ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!)
+        let doc = PostDocument(paths: paths, store: store, git: git,
+                               runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
+        #expect(doc.isUntitled)
+        #expect(doc.displayTitle == PostName.dateLabel(doc.meta.createdAt))
+        doc.setText("Some words.", for: .post)
+        try await git.commit(paths: nil, message: "edits")
+
+        doc.rename(to: "  Why I walk!  ")
+        #expect(doc.displayTitle == "Why I walk!")
+        #expect(doc.paths.name == "\(PostName.datePrefix(paths.name)!)-why-i-walk")
+        #expect(!FileManager.default.fileExists(atPath: paths.folder.path))
+        #expect(VaultStore.read(doc.paths.url(.post)) == "Some words.")
+        #expect(VaultStore.readJSON(PostMeta.self, from: doc.paths.meta)?.name == "Why I walk!")
+
+        // Editor saves after the rename land in the new folder.
+        doc.setText("More words.", for: .post)
+        #expect(VaultStore.read(doc.paths.url(.post)) == "More words.")
+        #expect(!FileManager.default.fileExists(atPath: paths.folder.path))
+
+        try await Task.sleep(for: .milliseconds(300))
+        let log = try await git.log(path: store.relativePath(doc.paths.meta))
+        #expect(log.first?.message == "rename: \"Why I walk!\"")
+        #expect(try await git.log(path: store.relativePath(paths.url(.post))).count >= 2, "old path's deletion committed")
+        #expect(store.listPosts().first?.displayTitle == "Why I walk!")
+    }
+
+    @Test func autoNameAsksClaudeOnceThereIsEnough() async throws {
+        let paths = try store.createPost()
+        let doc = PostDocument(paths: paths, store: store, git: git,
+                               runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
+        doc.autoNames = true
+        fake.respond(#"{"name":"Walking as thinking"}"#)
+        doc.setText("Walking clears my head.", for: .post)
+        #expect(!doc.isBusy(key: "name"), "not enough content yet")
+
+        doc.setText(String(repeating: "I walk every morning and think. ", count: 8), for: .outline)
+        #expect(doc.isBusy(key: "name"))
+        for _ in 0..<50 where doc.isBusy(key: "name") { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(doc.displayTitle == "Walking as thinking")
+        #expect(doc.paths.name.hasSuffix("-walking-as-thinking"))
+        #expect(fake.argsLog.contains("--model haiku"))
+        #expect(fake.lastPrompt.contains("working name"))
+    }
+
+    @Test func folderNames() {
+        #expect(PostName.fromFolder("2026-11-28-walking-daily") == "Walking daily")
+        #expect(PostName.fromFolder("2026-11-28-1432") == nil)
+        #expect(PostName.fromFolder("2026-11-28-1432-2") == nil)
+        #expect(PostName.fromFolder("my-notes") == "my-notes")
+    }
+
     @Test func feedbackRejectAcceptDiscussApply() async throws {
         let doc = try makeDoc(post: "Walking is good. I walk every day because it clears my head.")
 
@@ -108,6 +161,111 @@ struct FakeClaude {
         #expect(args.contains("<audience>\nIndie hackers on Nostr.\n</audience>"))
     }
 
+    @Test func clearItemsRemovesOnlyUnresolvedOnThatArtifact() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        fake.respond(#"{"items":[{"kind":"feedback","text":"A"},{"kind":"feedback","text":"B"},{"kind":"feedback","text":"C"}]}"#)
+        await doc.run(.feedback, on: .post)
+        let (a, b, c) = (doc.items[0].id, doc.items[1].id, doc.items[2].id)
+        doc.reject(a, reason: "no")
+        fake.respond(session: "t1", #"{"reply":"ok","items":[{"kind":"idea","text":"opt"}]}"#)
+        await doc.send("options?", in: b)
+        #expect(doc.children(of: b).count == 1)
+        #expect(FileManager.default.fileExists(atPath: doc.paths.thread(b).path))
+        fake.respond(#"{"items":[{"kind":"feedback","text":"blurb note"}]}"#)
+        await doc.run(.feedback, on: .blurb)
+
+        doc.clearItems(.post)
+        #expect(doc.item(a)?.status == .rejected, "resolved items stay so Claude remembers them")
+        #expect(doc.item(b) == nil && doc.item(c) == nil)
+        #expect(doc.children(of: b).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: doc.paths.thread(b).path))
+        #expect(doc.topLevelItems(.blurb).count == 1, "other artifacts are untouched")
+    }
+
+    @Test func discussionAboutSelectedPassage() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        #expect(doc.startDiscussion("   ", on: .post, about: nil) == nil)
+        let id = try #require(doc.startDiscussion("Is this too plain?", on: .post, about: "Walking is good."))
+        #expect(doc.item(id)?.kind == .discussion && doc.item(id)?.anchor == "Walking is good.")
+
+        fake.respond(session: "d1", #"{"reply":"A bit.","items":[{"kind":"edit","text":"x","before":"Walking is good.","after":"I walk to think."}]}"#)
+        await doc.send("Is this too plain?", in: id)
+        #expect(fake.lastPrompt.contains("specifically this passage:\n\"Walking is good.\""))
+        #expect(doc.messages(for: id).map(\.role) == [.author, .claude])
+
+        let edit = try #require(doc.children(of: id).first?.id)
+        doc.accept(edit)
+        #expect(doc.item(id)?.status == .open, "a discussion stays open until the author closes it")
+        doc.accept(id)
+        #expect(doc.item(id)?.status == .done)
+
+        // A selection that isn't in the text isn't kept as an anchor.
+        let other = try #require(doc.startDiscussion("Thoughts?", on: .post, about: "not there"))
+        #expect(doc.item(other)?.anchor == nil)
+        #expect(!Prompts.context(doc.context()).contains("Thoughts?"), "discussions aren't listed as suggestions")
+    }
+
+    @Test func threadOptionsAreDiffsAndAlternativesDismissEachOther() async throws {
+        let doc = try makeDoc(post: "# Old\n\nWalking is good.\n")
+        let id = try #require(doc.startDiscussion("Options?", on: .post, about: nil))
+        fake.respond(session: "d1", #"{"reply":"Some:","items":[{"kind":"title","text":"New title"},{"kind":"idea","artifact":"blurb","text":"Read it [link]"},{"kind":"edit","text":"a","before":"Walking is good.","after":"Walking helps."},{"kind":"edit","text":"b","before":"Walking is good.","after":"I walk to think."}]}"#)
+        await doc.send("Options?", in: id)
+        #expect(fake.lastPrompt.contains("Never use idea or title items here"))
+        let kids = doc.children(of: id)
+        #expect(kids.allSatisfy { $0.kind == .edit })
+        let title = try #require(kids.first { $0.artifact == .title })
+        #expect(title.before == "Old" && title.after == "New title")
+        let blurb = try #require(kids.first { $0.artifact == .blurb })
+        #expect(blurb.before == "" && blurb.after == "Read it [link]\n")
+
+        doc.accept(title.id)
+        #expect(doc.text(.post) == "# New title\n\nWalking is good.\n")
+        doc.accept(blurb.id)
+        #expect(doc.text(.blurb) == "Read it [link]\n")
+
+        let alts = kids.filter { $0.artifact == .post }
+        doc.accept(alts[1].id)
+        #expect(doc.text(.post) == "# New title\n\nI walk to think.\n")
+        #expect(doc.item(alts[0].id)?.status == .rejected, "the other option for that passage is dismissed, not stale")
+    }
+
+    @Test func applyingOneOfSeveralThreadEditsKeepsTheRest() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        fake.respond(#"{"items":[{"kind":"feedback","text":"Tighten"}]}"#)
+        await doc.run(.feedback, on: .post)
+        let fb = doc.items[0].id
+        fake.respond(session: "t1", #"{"reply":"Two fixes:","items":[{"kind":"edit","text":"a","before":"Walking is good.","after":"Walking helps."},{"kind":"edit","text":"b","before":"every day","after":"daily"}]}"#)
+        await doc.send("How?", in: fb)
+        let edits = doc.children(of: fb).map(\.id)
+        #expect(edits.count == 2)
+
+        doc.accept(edits[0])
+        #expect(doc.item(fb)?.status == .open, "another option is still waiting")
+        #expect(doc.item(edits[1])?.status == .open)
+        #expect(doc.decorations(.post).map(\.id) == [edits[1]])
+
+        doc.accept(edits[1])
+        #expect(doc.item(fb)?.status == .done, "the last applied option resolves the feedback")
+        #expect(doc.text(.post) == "Walking helps. I walk daily.")
+    }
+
+    @Test func editsLeftInResolvedThreadAreNotHighlightedAndGetCleared() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        fake.respond(#"{"items":[{"kind":"feedback","text":"Flat opening"}]}"#)
+        await doc.run(.feedback, on: .post)
+        let fb = doc.items[0].id
+        fake.respond(session: "t1", #"{"reply":"Try:","items":[{"kind":"edit","text":"x","before":"Walking is good.","after":"I walk."}]}"#)
+        await doc.send("How?", in: fb)
+        let edit = try #require(doc.children(of: fb).first?.id)
+        #expect(doc.decorations(.post).map(\.id) == [edit])
+
+        doc.markDone(fb)
+        #expect(doc.decorations(.post).isEmpty, "the parent is resolved, so its leftover edit isn't highlighted")
+        doc.clearItems(.post)
+        #expect(doc.item(edit) == nil)
+        #expect(doc.item(fb)?.status == .done)
+    }
+
     @Test func externalEditMakesEditStaleAndBack() async throws {
         let doc = try makeDoc(post: "Teh cat sat.")
         fake.respond(#"{"items":[{"kind":"edit","text":"typo","before":"Teh","after":"The"}]}"#)
@@ -128,18 +286,41 @@ struct FakeClaude {
 
     @Test func acceptingTitleSetsPostHeading() async throws {
         let doc = try makeDoc(post: "Something about walking.")
-        #expect(doc.displayTitle == doc.paths.name)
-        fake.respond(##"{"items":[{"kind":"title","artifact":"post","text":"# The River Walk"},{"kind":"title","text":"\"Why I Walk\""}]}"##)
-        await doc.run(.titles, on: .post)
-        #expect(doc.topLevelItems(.post).map(\.text) == ["The River Walk", "Why I Walk"])
+        #expect(doc.displayTitle == "Test", "falls back to the folder name")
+        fake.respond(##"{"items":[{"kind":"title","artifact":"post","text":"# The River Walk"},{"kind":"title","text":"\"Why I Walk\"","note":{"good":"Personal","bad":"Vague","perceived":"A diary entry"}}]}"##)
+        await doc.run(.titles, on: .title)
+        #expect(doc.items[0].titleNote == nil)
+        #expect(doc.items[1].titleNote == TitleNote(good: "Personal", bad: "Vague", perceived: "A diary entry"))
+        #expect(doc.topLevelItems(.title).map(\.text) == ["The River Walk", "Why I Walk"])
         #expect(fake.lastPrompt.contains("kind \"title\""))
+        #expect(fake.lastPrompt.contains("core message"))
+        #expect(doc.text(.title) == "")
 
         doc.accept(doc.items[1].id)
         #expect(doc.text(.post) == "# Why I Walk\n\nSomething about walking.\n")
         #expect(doc.displayTitle == "Why I Walk")
 
+        #expect(doc.text(.title) == "Why I Walk")
+
         doc.accept(doc.items[0].id)  // replaces, doesn't stack
         #expect(doc.text(.post) == "# The River Walk\n\nSomething about walking.\n")
+    }
+
+    @Test func titleTabEditsPostHeading() async throws {
+        let doc = try makeDoc(post: "Body.\n")
+        doc.setText("My walk ", for: .title)
+        #expect(doc.text(.post) == "# My walk\n\nBody.\n")
+        #expect(doc.text(.title) == "My walk ", "what's typed is kept (trailing space) while editing")
+        doc.reload()
+        #expect(doc.text(.title) == "My walk ")
+
+        try VaultStore.write("# Renamed in Obsidian\n\nBody.\n", to: doc.paths.url(.post))
+        doc.reload()
+        #expect(doc.text(.title) == "Renamed in Obsidian")
+
+        doc.setText("", for: .title)
+        #expect(doc.text(.post) == "Body.\n")
+        #expect(doc.isEmpty(.title))
     }
 
     @Test func blurbIdeaWritesBlurb() async throws {
@@ -163,12 +344,12 @@ struct FakeClaude {
                                runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
         #expect(doc.text(.post) == "# Old Title\n\nBody text.\n")
         #expect(doc.text(.blurb) == "Read it [link]")
-        #expect(doc.items.map(\.artifact) == [.blurb, .post])
+        #expect(doc.items.map(\.artifact) == [.blurb, .title])
         let fm = FileManager.default
         #expect(!fm.fileExists(atPath: paths.folder.appendingPathComponent("title.md").path))
         #expect(!fm.fileExists(atPath: paths.folder.appendingPathComponent("nostr.md").path))
         let saved = VaultStore.read(paths.items)
-        #expect(!saved.contains("nostr") && !saved.contains("\"title\""))
+        #expect(!saved.contains("nostr"))
 
         try await Task.sleep(for: .milliseconds(300))
         #expect(try await git.log(path: store.relativePath(paths.url(.post))).first?.message.hasPrefix("migrate") == true)
@@ -237,15 +418,16 @@ struct LiveClaudeTests {
 
         let first = try #require(feedback.last)
         doc.accept(first.id)
-        await doc.send("Give me two options for fixing this, as ideas.", in: first.id)
+        await doc.send("Give me two options for fixing this.", in: first.id)
         #expect(doc.lastError == nil)
         print("REPLY:", doc.messages(for: first.id).last?.text ?? "")
-        for c in doc.children(of: first.id) { print("CHILD:", c.kind, c.text) }
+        for c in doc.children(of: first.id) { print("CHILD:", c.kind, c.status, "|", c.before ?? "", "→", c.after ?? "") }
         #expect(doc.item(first.id)?.threadId != nil)
 
-        await doc.run(.titles, on: .post)
+        await doc.run(.titles, on: .title)
         let titles = doc.items.filter { $0.kind == .title }
-        for t in titles { print("TITLE:", t.text) }
+        for t in titles { print("TITLE:", t.text, "|", t.titleNote.map { "\($0.good ?? "") / \($0.bad ?? "") / \($0.perceived ?? "")" } ?? "no note") }
+        #expect(titles.allSatisfy { $0.titleNote != nil })
         #expect(titles.count >= 4)
         doc.accept(try #require(titles.first).id)
         #expect(doc.text(.post).hasPrefix("# \(titles[0].text)\n\n"))
