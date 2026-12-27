@@ -252,7 +252,7 @@ struct FakeClaude {
         await doc.checkSync()
         #expect(fake.lastPrompt.contains("<changes_since_last_in_sync>\n<core>\n<before>\nWalking clears my head.\n</before>"))
         #expect(doc.items.count == 3, "no edits to the part that changed")
-        #expect(doc.items.allSatisfy { $0.fromSync == true })
+        #expect(doc.items.allSatisfy { $0.source == .sync })
         #expect(doc.proposalCount(.outline) == 1 && doc.proposalCount(.title) == 1)
         #expect(doc.unsyncedArtifacts().isEmpty, "the change is handled")
 
@@ -315,6 +315,41 @@ struct FakeClaude {
         doc.reject(doc.items[0].id, reason: "that's irony")
         r = doc.readiness
         #expect(r.first { $0.check == .voice }?.state == .pass)
+    }
+
+    @Test func polishIsOnlyDirectEdits() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk evry day.")
+        fake.respond(#"{"items":[{"kind":"feedback","text":"Consider more detail"},{"kind":"edit","text":"Typo","before":"evry","after":"every"}]}"#)
+        await doc.run(.polish, on: .post)
+        #expect(doc.items.count == 1 && doc.items[0].kind == .edit)
+        #expect(doc.items[0].typeLabel == "Edit · Polish")
+    }
+
+    @Test func fixesAreAlternativesForFeedback() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day. Mostly at night.")
+        fake.respond(#"{"items":[{"kind":"feedback","tag":"voice","text":"Too vague","anchor":"Walking is good."}]}"#)
+        await doc.run(.audience, on: .post)
+        let feedback = doc.items[0]
+        #expect(feedback.typeLabel == "Voice feedback · Audience feedback" && feedback.canSuggestFixes)
+
+        fake.respond(#"{"items":[{"kind":"edit","text":"Be specific","before":"Walking is good.","after":"Walking clears my head."},{"kind":"edit","text":"Cut it","before":"Walking is good. ","after":""},{"kind":"edit","text":"Missing","before":"not there","after":"x"},{"kind":"feedback","text":"no"}]}"#)
+        await doc.suggestFixes(feedback.id)
+        #expect(fake.lastPrompt.contains("Too vague") && fake.lastPrompt.contains("alternative fixes"))
+        var fixes = doc.children(of: feedback.id).filter(\.isActive)
+        #expect(fixes.count == 2 && fixes.allSatisfy { $0.source == .fix && $0.kind == .edit }, "only edits that apply")
+
+        // Asking again replaces the open ones; Claude sees them as rejected.
+        fake.respond(#"{"items":[{"kind":"edit","text":"Night","before":"Walking is good.","after":"I walk at night."},{"kind":"edit","text":"Drop","before":" Mostly at night.","after":""}]}"#)
+        await doc.suggestFixes(feedback.id)
+        #expect(fake.lastPrompt.contains("Be specific"))
+        fixes = doc.children(of: feedback.id).filter(\.isActive)
+        #expect(fixes.map(\.text) == ["Night", "Drop"])
+
+        // Applying one dismisses the rest and resolves the feedback.
+        doc.accept(fixes[0].id)
+        #expect(doc.text(.post).hasPrefix("I walk at night."))
+        #expect(doc.item(fixes[1].id)?.status == .rejected)
+        #expect(doc.item(feedback.id)?.status == .done)
     }
 
     @Test func flagsAreTheAuthorsAndClearCanKeepThem() async throws {
@@ -512,7 +547,7 @@ struct LiveClaudeTests {
         doc.setText("Podcasts on walks are fine; ideas come from reading afterwards, not from the walk.", for: .core)
         await doc.checkSync()
         #expect(doc.lastError == nil)
-        for i in doc.items where i.fromSync == true {
+        for i in doc.items where i.source == .sync {
             print("SYNC:", i.artifact, i.kind, "|", i.text, "|", i.before ?? i.anchor ?? "", "→", i.after ?? "")
         }
         doc.clearItems(.core); doc.clearItems(.post); doc.clearItems(.title)
@@ -603,5 +638,29 @@ struct LiveClaudeTests {
         try await Task.sleep(for: .milliseconds(300))
         for _ in 0..<600 where doc.isBusy(key: "seam") { try await Task.sleep(for: .milliseconds(100)) }
         for e in doc.items where e.kind == .edit { print("SEAM:", e.text, "|", e.before ?? "", "→", e.after ?? "") }
+    }
+
+    @Test func realFixes() async throws {
+        let store = VaultStore(root: tempDir())
+        let paths = try store.createPost(name: "Live fixes")
+        try VaultStore.write("""
+        # Read after you walk
+
+        Walking is good for many reasons and lots of people do it. For years I thought my morning walk was \
+        where ideas came from. It isn't. Almost nothing I noted on a walk survived the day. What did survive \
+        came from the reading I do right after I get home.
+
+        So keep walking. But put a book by the door.
+        """, to: paths.url(.post))
+        let doc = PostDocument(paths: paths, store: store, git: nil,
+                               runner: ClaudeRunner(claudePath: ClaudeRunner.locateClaude()))
+        await doc.run(.feedback, on: .post)
+        let feedback = try #require(doc.items.first { $0.canSuggestFixes && $0.anchor != nil } ?? doc.items.first { $0.canSuggestFixes })
+        print("FEEDBACK:", feedback.typeLabel, "|", feedback.text, "|", feedback.anchor ?? "")
+        await doc.suggestFixes(feedback.id)
+        #expect(doc.lastError == nil)
+        let fixes = doc.children(of: feedback.id).filter(\.isActive)
+        for f in fixes { print("FIX:", f.text, "|", f.before ?? "", "→", f.after ?? "") }
+        #expect(fixes.count >= 2 && fixes.allSatisfy { $0.status == .open })
     }
 }

@@ -148,11 +148,16 @@ struct ItemRow: View {
         item.kind == .edit && item.status == .open && item.artifact == model.artifact
     }
 
+    /// Alternative edits Claude suggested to resolve this feedback.
+    private var fixes: [Item] {
+        nested ? [] : doc.children(of: item.id).filter { $0.source == .fix && $0.isActive }
+    }
+
     private var tag: String? {
         switch item.tag {
         case .scope: "Out of scope"
         case .voice: "Voice"
-        case nil: item.fromSync == true ? "Keeps the parts in sync" : nil
+        case nil: item.source == .sync ? "Keeps the parts in sync" : nil
         }
     }
 
@@ -162,6 +167,7 @@ struct ItemRow: View {
             content
                 .contentShape(Rectangle())
                 .onTapGesture { model.reveal(item.id) }
+                .help(item.typeLabel)
                 .contextMenu {
                     Button("Copy") {
                         NSPasteboard.general.clearContents()
@@ -170,6 +176,12 @@ struct ItemRow: View {
                 }
 
             actions
+
+            ForEach(fixes) { fix in
+                ItemRow(doc: doc, item: fix, nested: true)
+                    .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                        .fill(Color.primary.opacity(0.04)))
+            }
 
             if rejecting {
                 HStack(spacing: 6) {
@@ -260,6 +272,7 @@ struct ItemRow: View {
                 if item.status == .open { rejectButton }
                 flagButton
                 discussButton
+                fixButton
                 if item.tag == .scope, item.passage != nil {
                     IconButton("arrow.up.right.square") { model.extract(item.id) }
                         .help("Extract into a new post: moves this passage there word for word and cuts it from this one")
@@ -287,6 +300,19 @@ struct ItemRow: View {
     private var flagButton: some View {
         IconButton(item.isFlagged ? "flag.fill" : "flag", tint: item.isFlagged ? .red : nil) { doc.toggleFlag(item.id) }
             .help(item.isFlagged ? "Flagged as must-fix. Click to unflag (⇧⌘M)" : "Flag: must fix before it's done (⇧⌘M)")
+    }
+
+    @ViewBuilder
+    private var fixButton: some View {
+        if item.canSuggestFixes {
+            if doc.isBusy(key: "fix.\(item.id)") {
+                ProgressView().controlSize(.mini).frame(width: 26, height: 22)
+            } else {
+                IconButton("wand.and.stars") { Task { await doc.suggestFixes(item.id) } }
+                    .help(fixes.isEmpty ? "Suggest \(PostDocument.fixCount) fixes you can apply"
+                                        : "Suggest \(PostDocument.fixCount) different fixes")
+            }
+        }
     }
 
     private var rejectButton: some View {

@@ -31,7 +31,7 @@ struct ThreadView: View {
         let messages = doc.messages(for: item.id)
         let shownMessages = item.kind == .discussion && messages.first?.role == .author
             && messages.first?.text == item.text ? Array(messages.dropFirst()) : messages
-        let entries = (shownMessages.map(Entry.message) + doc.children(of: item.id).filter(\.isActive).map(Entry.child))
+        let entries = (shownMessages.map(Entry.message) + doc.children(of: item.id).filter { $0.isActive && $0.source != .fix }.map(Entry.child))
             .enumerated()
             .sorted { a, b in
                 // Messages are stored with second precision; keep insertion order on ties.

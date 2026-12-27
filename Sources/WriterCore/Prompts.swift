@@ -379,6 +379,30 @@ public enum Prompts {
         """
     }
 
+    // MARK: Fixes
+
+    /// Asks for alternative edits that each resolve a feedback item on their own.
+    public static func fixesPrompt(_ item: Item, _ ctx: PostContext) -> String {
+        let anchor = item.anchor.map { "\nReferring to: \"\($0)\"" } ?? ""
+        return context(ctx) + """
+
+        <feedback>
+        \(item.text)\(anchor)
+        </feedback>
+
+        <task>
+        The author agrees with this feedback on the \(item.artifact.longLabel) and wants concrete ways to \
+        resolve it. Propose exactly \(PostDocument.fixCount) alternative fixes, each a single edit item \
+        targeting "\(item.artifact.rawValue)" that resolves the feedback on its own: "before" an exact \
+        verbatim substring of the current \(item.artifact.longLabel) occurring exactly once (it may span \
+        consecutive paragraphs if the fix needs it), "after" its replacement, "text" a few words naming \
+        the approach (e.g. "Cut the aside", "Lead with the example"). Make the fixes genuinely different \
+        approaches, each as small as it can be. Keep the author's voice and their wording outside what \
+        must change. Never add ideas or claims the author didn't make.
+        </task>
+        """
+    }
+
     // MARK: Threads
 
     static let threadRules = """

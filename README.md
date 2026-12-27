@@ -66,9 +66,33 @@ Each post is a folder in its persona's folder, `<vault>/Writing/<Persona>/`:
   meta.json  items.json  threads/<id>.md         # Chisel's metadata
 ```
 
-Everything Claude produces is an **item**: feedback, an idea, or an edit. You can:
+### Items
 
-- **Accept** it. A title becomes post.md's `# H1`. A core message, outline or blurb idea gets written into its file. An edit gets applied. Feedback is marked **Done** once you've addressed it.
+Everything in the side panel is an **item**. There are five kinds:
+
+| Kind | What it is | Accepting it |
+|---|---|---|
+| **Feedback** | A point to consider, often anchored to a passage | You'll work on it; ✓ again when it's addressed |
+| **Edit** | A concrete change, `before` → `after` | Applies it |
+| **Idea** | A complete option: a core message, outline or blurb, or an angle for the body | Writes it into its file (an angle becomes a to-do) |
+| **Title** | A title candidate with a quick take (works, risky, how it reads) | Sets post.md's `# H1` |
+| **Discussion** | A conversation you started from the chat box | Closes it |
+
+Feedback can carry a tag: **Out of scope** (a detour that could be its own post, see below) or
+**Voice** (doesn't sound like you, judged against voice.md).
+
+Each item also records where it came from: a ✦ action (Feedback, Audience feedback, Ideas, Suggest
+titles, Polish, Simplify), **Is it ready?**, the sync check, the seam fix after an extract, a
+discussion, or **Suggest fixes**. Hover an item to see its kind and source. Polish and Simplify only
+ever produce edits.
+
+**Suggest fixes** (the wand icon on feedback) asks Claude for three alternative edits that each resolve the
+feedback on their own. They appear under it; hover one to preview it, apply it, and the other two are
+dismissed and the feedback is done. Click the wand again for three different ones.
+
+On any item you can:
+
+- **Accept** it (✓), as in the table above.
 - **Reject** it (✕), optionally with a reason. Claude sees rejections on later runs and won't repeat them.
 - **Discuss** it in a thread. Anything Claude offers there that you could accept (options, rewrites, titles) comes back as a diff; **Apply** writes it into the text. Alternatives for the same passage are separate diffs, and applying one dismisses the rest. Applying the last open diff resolves the feedback it came from.
 

@@ -274,7 +274,7 @@ struct ReadinessPopover: View {
                     if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.voiceURL) }
                 }
             case .delivers where r.state == .fail && !r.canOverride:
-                Button("Show proposals") { showFirst { $0.fromSync == true } }
+                Button("Show proposals") { showFirst { $0.source == .sync } }
             default:
                 EmptyView()
             }

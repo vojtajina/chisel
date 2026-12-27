@@ -116,13 +116,74 @@ public enum PostName {
     }
 }
 
+/// What an item is. See "Items" in the README.
 public enum ItemKind: String, Codable, Sendable {
-    case feedback, idea, edit
+    /// A point for the author to consider. Accepting it means "I'll work on it"; done once addressed.
+    /// Can be tagged (`ItemTag`), and Claude can turn it into concrete edits (`ItemSource.fix`).
+    case feedback
+    /// A complete option to pick: a core message, outline or blurb (written into its file), or an
+    /// angle for the body (a todo).
+    case idea
+    /// A concrete change: `before` → `after`, applied directly. Hovering previews it in the editor.
+    case edit
     /// A title candidate for the post; accepting it sets the post's `# H1`.
     case title
     /// A conversation the author started (about the artifact or a passage in "anchor"); "text" is
     /// their opening message. Claude never proposes these.
     case discussion
+
+    public var label: String {
+        switch self {
+        case .feedback: "Feedback"
+        case .idea: "Idea"
+        case .edit: "Edit"
+        case .title: "Title"
+        case .discussion: "Discussion"
+        }
+    }
+}
+
+/// What produced an item.
+public enum ItemSource: String, Codable, Sendable {
+    // The ✦ actions (`AIAction`).
+    case feedback, audience, ideas, titles, polish, simplify
+    /// "Is it ready?"
+    case ready
+    /// The consistency check after another part of the piece changed.
+    case sync
+    /// Smoothing the text around a passage extracted into a new post.
+    case seam
+    /// Proposed in a discussion thread.
+    case thread
+    /// One of the alternative fixes for a feedback item ("Suggest fixes").
+    case fix
+
+    public init(_ action: AIAction) {
+        switch action {
+        case .feedback: self = .feedback
+        case .audience: self = .audience
+        case .ideas: self = .ideas
+        case .titles: self = .titles
+        case .polish: self = .polish
+        case .simplify: self = .simplify
+        }
+    }
+
+    public var label: String {
+        switch self {
+        case .feedback: "Feedback"
+        case .audience: "Audience feedback"
+        case .ideas: "Ideas"
+        case .titles: "Suggest titles"
+        case .polish: "Polish"
+        case .simplify: "Simplify"
+        case .ready: "Is it ready?"
+        case .sync: "Keeping the parts in sync"
+        case .seam: "Smoothing after an extract"
+        case .thread: "Discussion"
+        case .fix: "Suggested fix"
+        }
+    }
 }
 
 public enum ItemStatus: String, Codable, Sendable {
@@ -174,8 +235,8 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var after: String?
     /// For title candidates: why it works, what's risky, how it reads.
     public var titleNote: TitleNote?
-    /// Proposed by the consistency check after another part of the piece changed.
-    public var fromSync: Bool?
+    /// What produced it (nil for the author's own discussions).
+    public var source: ItemSource?
     /// The author marked this as something that must be addressed before the post is done.
     public var flagged: Bool?
     public var tag: ItemTag?
@@ -206,6 +267,22 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
 
     public var isActive: Bool { status == .open || status == .todo || status == .stale }
     public var isFlagged: Bool { flagged == true }
+
+    /// What kind of item this is and where it came from, e.g. "Voice feedback · Is it ready?".
+    public var typeLabel: String {
+        let kind = switch tag {
+        case .scope: "Out-of-scope feedback"
+        case .voice: "Voice feedback"
+        case nil: self.kind.label
+        }
+        guard let source, source.label != kind else { return kind }
+        return "\(kind) · \(source.label)"
+    }
+
+    /// Feedback Claude can turn into concrete edits.
+    public var canSuggestFixes: Bool {
+        kind == .feedback && tag != .scope && parentId == nil && (status == .open || status == .todo)
+    }
 }
 
 public struct PostMeta: Codable, Hashable, Sendable {

@@ -147,7 +147,7 @@ public enum Readiness {
         }
 
         // Delivers the core
-        let syncOpen = input.items.filter { $0.fromSync == true && $0.isActive && $0.parentId == nil }.count
+        let syncOpen = input.items.filter { $0.source == .sync && $0.isActive && $0.parentId == nil }.count
         if Sync.comparable(.core, core).isEmpty || words == 0 {
             out.append(.init(check: .delivers, state: .pending, detail: "Needs a core message and a body."))
         } else if syncOpen > 0 {

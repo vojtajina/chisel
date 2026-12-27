@@ -186,11 +186,12 @@ public final class PostDocument {
                 item.status = .done
                 touched.append(item.artifact)
                 message = "\(item.artifact.rawValue): apply edit \(Self.short(item.text))"
-                // Other options for the same passage are now moot.
+                // Other options for the same passage, or other fixes for the same feedback, are now moot.
                 if let pid = item.parentId {
                     for i in items.indices where items[i].id != item.id && items[i].parentId == pid
                         && items[i].kind == .edit && items[i].isActive
-                        && items[i].artifact == item.artifact && items[i].before == item.before {
+                        && (item.source == .fix ? items[i].source == .fix
+                            : items[i].artifact == item.artifact && items[i].before == item.before) {
                         items[i].status = .rejected
                         items[i].rejectReason = "picked another option"
                         items[i].resolvedAt = Date()
@@ -207,12 +208,12 @@ public final class PostDocument {
         }
         item.resolvedAt = item.status == .done ? Date() : nil
         items[idx] = item
-        if item.fromSync == true {
+        if item.source == .sync {
             // The author took the proposal: that part is in sync again, no new check for it.
             for a in touched { setBaseline(a) }
         }
         save(message: message, artifacts: touched)
-        if !touched.isEmpty && item.fromSync != true { Task { await checkSync() } }
+        if !touched.isEmpty && item.source != .sync { Task { await checkSync() } }
     }
 
     /// An accepted change resolves the feedback it was discussed under, once no other option
@@ -354,7 +355,9 @@ public final class PostDocument {
                 prompt: Prompts.actionPrompt(action, artifact, ctx, selection: selection),
                 system: Prompts.system(ctx),
                 schema: Prompts.itemsSchema)
-            let new = makeItems(response.items, defaultArtifact: artifact, parentId: nil)
+            // Polish and Simplify are direct changes, never commentary.
+            let proposed = action == .polish || action == .simplify ? response.items.filter { $0.kind == .edit } : response.items
+            let new = makeItems(proposed, defaultArtifact: artifact, parentId: nil, source: ItemSource(action))
             items.append(contentsOf: new)
             save(message: "items: \(action.rawValue) on \(artifact.rawValue) (\(new.count))")
             if new.isEmpty { lastError = "Claude had nothing to add." } else { onNewItems?(artifact) }
@@ -364,13 +367,14 @@ public final class PostDocument {
     }
 
     /// Turns Claude's proposals into items, dropping malformed edits and flagging ones that don't apply.
-    func makeItems(_ proposed: [ProposedItem], defaultArtifact: Artifact, parentId: String?) -> [Item] {
+    func makeItems(_ proposed: [ProposedItem], defaultArtifact: Artifact, parentId: String?, source: ItemSource) -> [Item] {
         // In a thread, whatever the author can accept is an explicit diff.
         let proposed = parentId == nil ? proposed : proposed.compactMap { asEdit($0, defaultArtifact: defaultArtifact) }
         return proposed.compactMap { p in
             let artifact = p.kind == .title ? .title : (p.artifact ?? defaultArtifact)
             var item = Item(artifact: artifact, kind: p.kind, text: p.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             anchor: p.anchor?.isEmpty == true ? nil : p.anchor, parentId: parentId)
+            item.source = source
             if p.kind == .title {
                 item.text = PostTitle.clean(item.text)
                 item.anchor = nil
@@ -486,8 +490,7 @@ public final class PostDocument {
                 default: return false
                 }
             }
-            var new = makeItems(proposed, defaultArtifact: .post, parentId: nil)
-            for i in new.indices { new[i].fromSync = true }
+            let new = makeItems(proposed, defaultArtifact: .post, parentId: nil, source: .sync)
             items.append(contentsOf: new)
             save(message: "sync: \(changed.map(\.rawValue).joined(separator: ", ")) changed (\(new.count) proposals)")
             for a in Set(new.map(\.artifact)) { onNewItems?(a) }
@@ -584,7 +587,7 @@ public final class PostDocument {
             }
             setVerdict(Self.editorKey, Verdict(pass: r.verdict == "ship", reason: r.summary, basis: basis))
             let proposed = r.items.filter { $0.kind == .feedback && ($0.tag != .voice || voiceDescribed) }
-            let new = makeItems(proposed, defaultArtifact: .post, parentId: nil)
+            let new = makeItems(proposed, defaultArtifact: .post, parentId: nil, source: .ready)
             items.append(contentsOf: new)
             save(message: "readiness: \(r.verdict) (\(new.count) items)")
             for a in Set(new.map(\.artifact)) { onNewItems?(a) }
@@ -652,11 +655,46 @@ public final class PostDocument {
                                                  prompt: Prompts.seamPrompt(post: text(.post), removed: removed, ctx),
                                                  system: Prompts.system(ctx), schema: Prompts.itemsSchema) else { return }
         let edits = r.items.filter { $0.kind == .edit && ($0.artifact ?? .post) == .post && !($0.before ?? "").isEmpty }
-        let new = makeItems(Array(edits.prefix(1)), defaultArtifact: .post, parentId: nil).filter { $0.status == .open }
+        let new = makeItems(Array(edits.prefix(1)), defaultArtifact: .post, parentId: nil, source: .seam).filter { $0.status == .open }
         guard !new.isEmpty else { return }
         items.append(contentsOf: new)
         save(message: "post: smooth the seam after extracting")
         onNewItems?(.post)
+    }
+
+    // MARK: Fixes
+
+    nonisolated public static let fixCount = 3
+
+    /// Asks Claude for alternative edits that resolve a feedback item. They're listed under it; applying
+    /// one dismisses the others and resolves the feedback. Asking again replaces the ones still open.
+    public func suggestFixes(_ id: String) async {
+        guard let item = item(id), item.canSuggestFixes else { return }
+        let key = "fix.\(id)"
+        guard !busy.contains(key) else { return }
+        busy.insert(key)
+        defer { busy.remove(key) }
+        lastError = nil
+        // Earlier fixes still open count as rejected, so Claude offers different ones.
+        for i in items.indices where items[i].parentId == id && items[i].source == .fix && items[i].isActive {
+            items[i].status = .rejected
+            items[i].rejectReason = "asked for other options"
+            items[i].resolvedAt = Date()
+        }
+        let ctx = context()
+        do {
+            let (_, r) = try await runner.run(ItemsResponse.self, prompt: Prompts.fixesPrompt(item, ctx),
+                                              system: Prompts.system(ctx), schema: Prompts.itemsSchema)
+            let edits = r.items.filter { $0.kind == .edit }
+            let new = makeItems(edits, defaultArtifact: item.artifact, parentId: id, source: .fix)
+                .filter { $0.status == .open }.prefix(Self.fixCount)
+            items.append(contentsOf: new)
+            save(message: "\(item.artifact.rawValue): fixes for \(Self.short(item.text)) (\(new.count))")
+            if new.isEmpty { lastError = "Claude couldn't turn that into a concrete edit. Try discussing it." }
+        } catch {
+            lastError = error.localizedDescription
+            save(message: "items: fixes failed")
+        }
     }
 
     // MARK: Threads
@@ -727,7 +765,7 @@ public final class PostDocument {
             threads[itemId] = msgs
             writeTranscript(item, msgs)
             if let idx = items.firstIndex(where: { $0.id == itemId }) { items[idx].threadId = result.sessionId }
-            let new = makeItems(result.value.items, defaultArtifact: item.artifact, parentId: itemId)
+            let new = makeItems(result.value.items, defaultArtifact: item.artifact, parentId: itemId, source: .thread)
             items.append(contentsOf: new)
             save(message: "thread: \(Self.short(item.text))", extra: [paths.thread(itemId)])
         } catch {
@@ -753,7 +791,8 @@ public final class PostDocument {
                 ItemsResponse.self,
                 prompt: Prompts.regenerate(stale: item, ctx: ctx),
                 system: Prompts.system(ctx), schema: Prompts.itemsSchema)
-            let new = makeItems(response.items.filter { $0.kind == .edit }, defaultArtifact: item.artifact, parentId: item.parentId)
+            let new = makeItems(response.items.filter { $0.kind == .edit }, defaultArtifact: item.artifact,
+                                parentId: item.parentId, source: item.source ?? .thread)
             guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
             items.replaceSubrange(idx...idx, with: new)
             save(message: "items: regenerate edit")
