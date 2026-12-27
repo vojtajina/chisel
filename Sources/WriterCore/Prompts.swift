@@ -11,7 +11,7 @@ public enum AIAction: String, CaseIterable, Sendable {
         case (.ideas, .core): "Suggest core message"
         case (.ideas, .outline): "Suggest outline"
         case (.ideas, .blurb): "Suggest blurb"
-        case (.titles, _), (.ideas, .title): "Suggest titles"
+        case (.ideas, .title), (.titles, _): "Suggest titles"
         case (.polish, _): "Polish"
         case (.simplify, _): "Simplify"
         }
@@ -356,8 +356,6 @@ public enum Prompts {
         </task>
         """
     }
-
-    public static let seamSchema = itemsSchema
 
     /// After a passage was cut, asks for at most one small edit if the text around the cut no longer flows.
     public static func seamPrompt(post: String, removed: String, _ ctx: PostContext) -> String {

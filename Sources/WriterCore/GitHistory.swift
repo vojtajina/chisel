@@ -89,14 +89,18 @@ public actor GitHistory {
 
     // MARK: Process
 
-    private func identity() throws -> [String] {
+    private func identity() -> [String] {
         if let identityArgs { return identityArgs }
-        let (status, out, _) = try Self.exec(gitPath, ["config", "user.email"], cwd: root)
-        let args = status == 0 && !out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? []
-            : ["-c", "user.name=Chisel", "-c", "user.email=chisel@localhost"]
+        let args = defaultIdentity()
         identityArgs = args
         return args
+    }
+
+    /// Commits as Chisel when the user has no git identity configured.
+    private nonisolated func defaultIdentity() -> [String] {
+        let email = (try? Self.exec(gitPath, ["config", "user.email"], cwd: root)).flatMap { $0.0 == 0 ? $0.1 : nil } ?? ""
+        return email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? ["-c", "user.name=Chisel", "-c", "user.email=chisel@localhost"] : []
     }
 
     @discardableResult
@@ -113,10 +117,7 @@ public actor GitHistory {
         guard isRepo else { return }
         _ = try? Self.exec(gitPath, ["add", "-A"], cwd: root)
         if let (status, _, _) = try? Self.exec(gitPath, ["diff", "--cached", "--quiet"], cwd: root), status != 0 {
-            let hasIdentity = (try? Self.exec(gitPath, ["config", "user.email"], cwd: root))
-                .map { $0.0 == 0 && !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
-            let id = hasIdentity ? [] : ["-c", "user.name=Chisel", "-c", "user.email=chisel@localhost"]
-            _ = try? Self.exec(gitPath, id + Self.noSign + ["commit", "-q", "-m", message], cwd: root)
+            _ = try? Self.exec(gitPath, defaultIdentity() + Self.noSign + ["commit", "-q", "-m", message], cwd: root)
         }
     }
 

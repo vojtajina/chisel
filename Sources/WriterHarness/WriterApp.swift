@@ -88,12 +88,6 @@ struct AppCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Show Items") { model.showItems.toggle() }
                 .keyboardShortcut("i")
-
-            Menu("Stage") {
-                ForEach(Stage.allCases, id: \.self) { s in
-                    Button(s.rawValue.capitalized) { model.doc?.setStage(s) }
-                }
-            }
         }
     }
 }

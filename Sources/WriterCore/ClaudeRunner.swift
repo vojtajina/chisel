@@ -114,27 +114,15 @@ public struct ClaudeRunner: Sendable {
         if obj["is_error"] as? Bool == true {
             throw ClaudeError(message: (obj["result"] as? String) ?? "claude reported an error")
         }
-        var payload: Data?
-        if let structured = obj["structured_output"], !(structured is NSNull) {
-            payload = try JSONSerialization.data(withJSONObject: structured)
-        } else if let result = obj["result"] as? String {
-            payload = Data(stripFences(result).utf8)
+        guard let structured = obj["structured_output"], !(structured is NSNull) else {
+            throw ClaudeError(message: "claude returned no structured output")
         }
-        guard let payload else { throw ClaudeError(message: "claude returned no structured output") }
+        let payload = try JSONSerialization.data(withJSONObject: structured)
         do {
             return (session, try JSONCoding.decoder.decode(type, from: payload))
         } catch {
             throw ClaudeError(message: "Couldn't parse Claude's answer: \(error)")
         }
-    }
-
-    static func stripFences(_ s: String) -> String {
-        var t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.hasPrefix("```") {
-            if let nl = t.firstIndex(of: "\n") { t = String(t[t.index(after: nl)...]) }
-            if t.hasSuffix("```") { t = String(t.dropLast(3)) }
-        }
-        return t
     }
 
     static func exec(_ path: String, _ args: [String], stdin: String, cwd: URL) async throws -> Data {

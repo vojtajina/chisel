@@ -59,7 +59,7 @@ public struct VaultStore: Sendable {
         return folders
             .filter { url in
                 let name = url.lastPathComponent
-                return !name.hasPrefix("_") && !name.hasPrefix(".") && !isPostFolder(url)
+                return !name.hasPrefix("_") && !name.hasPrefix(".")
                     && (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
             }
             .map(\.lastPathComponent)
@@ -82,27 +82,6 @@ public struct VaultStore: Sendable {
         try FileManager.default.createDirectory(at: store.postsURL, withIntermediateDirectories: true)
         store.ensureContextFiles()
         return name
-    }
-
-    /// Moves posts and context that sit directly in the writing folder (the pre-persona layout) into
-    /// `<writingFolder>/<name>/`. Returns the vault-relative paths it moved, old and new, for committing.
-    public func migrateToPersona(named name: String) throws -> [String] {
-        let fm = FileManager.default
-        let entries = (try? fm.contentsOfDirectory(at: writingURL, includingPropertiesForKeys: nil)) ?? []
-        let movable = entries.filter { url in
-            url.lastPathComponent == "_context" || isPostFolder(url)
-        }
-        guard !movable.isEmpty else { return [] }
-        let target = with(persona: name).postsURL
-        try fm.createDirectory(at: target, withIntermediateDirectories: true)
-        var moved: [String] = []
-        for url in movable {
-            let dest = target.appendingPathComponent(url.lastPathComponent)
-            guard !fm.fileExists(atPath: dest.path) else { continue }
-            try fm.moveItem(at: url, to: dest)
-            moved += [relativePath(url), relativePath(dest)]
-        }
-        return moved
     }
 
     // MARK: Posts

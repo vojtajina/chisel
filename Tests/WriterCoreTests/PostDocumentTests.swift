@@ -456,29 +456,6 @@ struct FakeClaude {
         #expect(FileManager.default.fileExists(atPath: doc.paths.folder.appendingPathComponent("blurb.md").path))
     }
 
-    @Test func migratesLegacyTitleAndNostr() async throws {
-        let paths = try store.createPost(name: "Old")
-        try VaultStore.write("Body text.", to: paths.url(.post))
-        try VaultStore.write("Old Title\n", to: paths.folder.appendingPathComponent("title.md"))
-        try VaultStore.write("Read it [link]", to: paths.folder.appendingPathComponent("nostr.md"))
-        try VaultStore.write(#"[{"id":"x","artifact":"nostr","kind":"idea","text":"hi","status":"open","createdAt":"2026-01-01T00:00:00Z"},{"id":"y","artifact":"title","kind":"idea","text":"T","status":"rejected","createdAt":"2026-01-01T00:00:00Z"}]"#, to: paths.items)
-        _ = try await git.commit(paths: nil, message: "legacy post")
-
-        let doc = PostDocument(paths: paths, store: store, git: git,
-                               runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
-        #expect(doc.text(.post) == "# Old Title\n\nBody text.\n")
-        #expect(doc.text(.blurb) == "Read it [link]")
-        #expect(doc.items.map(\.artifact) == [.blurb, .title])
-        let fm = FileManager.default
-        #expect(!fm.fileExists(atPath: paths.folder.appendingPathComponent("title.md").path))
-        #expect(!fm.fileExists(atPath: paths.folder.appendingPathComponent("nostr.md").path))
-        let saved = VaultStore.read(paths.items)
-        #expect(!saved.contains("nostr"))
-
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(try await git.log(path: store.relativePath(paths.url(.post))).first?.message.hasPrefix("migrate") == true)
-    }
-
     @Test func untitledPostTypingAndPristine() async throws {
         let date = ISO8601DateFormatter().date(from: "2026-11-28T15:42:00Z")!
         let paths = try store.createPost(date: date)

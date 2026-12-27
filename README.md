@@ -44,7 +44,6 @@ Requires the `claude` CLI, logged in with your subscription (path configurable i
 A persona is one blog or writing identity, with its own voice, audience and posts. Each one is a
 folder: `<vault>/Writing/<Persona>/`. Switch personas or create a new one under **Chisel › Persona**;
 switching changes which posts you see. New personas get default voice and audience files to fill in.
-Posts that sat directly in `Writing/` (the layout before personas) are moved once into `Writing/Personal/`.
 
 ## Context for Claude
 
@@ -119,8 +118,6 @@ Feedback also points out **out-of-scope** passages: good material that takes the
 core message. **Extract into new post** moves the passage word for word into a new draft of the same
 persona (its notes link back) and cuts it from this one; if the cut leaves a rough seam, Claude
 proposes a small edit for you to apply.
-
-Older posts with `title.md`/`nostr.md` are migrated automatically when opened.
 
 Edits made in Obsidian are picked up live. Pending AI edits whose text you've changed are marked stale and can be regenerated.
 

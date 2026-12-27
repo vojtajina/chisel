@@ -94,26 +94,29 @@ struct StatusBar: View {
     }
 }
 
-/// A word-level before/after diff, used for edit items in the side panel.
+/// A word-level diff: removed words struck through in red, added words on green.
 struct DiffText: View {
-    let before: String
-    let after: String
+    let ops: [DiffOp]
+
+    init(before: String, after: String) { ops = DiffEngine.wordDiff(before, after) }
+    init(_ ops: [DiffOp]) { self.ops = ops }
 
     var body: some View {
         var out = AttributedString()
-        for op in DiffEngine.wordDiff(before, after) {
+        for op in ops {
             var piece = AttributedString(op.text)
             switch op {
             case .same: piece.foregroundColor = .secondary
             case .removed:
                 piece.strikethroughStyle = .single
                 piece.foregroundColor = .red.opacity(0.8)
+                piece.backgroundColor = .red.opacity(0.08)
             case .added:
                 piece.backgroundColor = .green.opacity(0.2)
             }
             out += piece
         }
-        return Text(out).textSelection(.enabled)
+        return Text(out)
     }
 }
 

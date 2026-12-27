@@ -84,26 +84,12 @@ struct HistoryPopover: View {
         }
     }
 
-    private var diffText: Text {
-        var out = AttributedString()
+    @ViewBuilder
+    private var diffText: some View {
         if diff.allSatisfy({ if case .same = $0 { true } else { false } }) {
-            var s = AttributedString(diff.first?.text ?? "")
-            s.foregroundColor = .secondary
-            return Text("Identical to the current text.\n\n") + Text(s)
+            Text("Identical to the current text.\n\n") + Text(diff.first?.text ?? "").foregroundStyle(.secondary)
+        } else {
+            DiffText(diff)
         }
-        for op in diff {
-            var piece = AttributedString(op.text)
-            switch op {
-            case .same: piece.foregroundColor = .secondary
-            case .removed:
-                piece.strikethroughStyle = .single
-                piece.foregroundColor = .red.opacity(0.8)
-                piece.backgroundColor = .red.opacity(0.08)
-            case .added:
-                piece.backgroundColor = .green.opacity(0.2)
-            }
-            out += piece
-        }
-        return Text(out)
     }
 }

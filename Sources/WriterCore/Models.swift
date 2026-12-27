@@ -28,19 +28,6 @@ public enum Artifact: String, Codable, CaseIterable, Identifiable, Sendable {
         case .blurb: "blurb"
         }
     }
-
-    /// Accepts the pre-merge name "nostr" too (it became blurb).
-    public init(from decoder: Decoder) throws {
-        let raw = try decoder.singleValueContainer().decode(String.self)
-        switch raw {
-        case "nostr": self = .blurb
-        default:
-            guard let a = Artifact(rawValue: raw) else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Unknown artifact \(raw)"))
-            }
-            self = a
-        }
-    }
 }
 
 /// The post's title is its first-line `# heading`.
@@ -67,11 +54,15 @@ public enum PostTitle {
         return lines.joined(separator: "\n")
     }
 
+    /// First line only, without "#", quotes or surrounding whitespace.
+    public static func clean(_ title: String) -> String {
+        (title.split(separator: "\n").first.map(String.init) ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces))
+    }
+
     /// Replaces the leading H1, or inserts one above the text.
     public static func set(_ title: String, in post: String) -> String {
-        let clean = title.split(separator: "\n").first.map { String($0) }?
-            .trimmingCharacters(in: .whitespaces)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces)) ?? ""
+        let clean = clean(title)
         var lines = post.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if let i = lines.firstIndex(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
            lines[i].trimmingCharacters(in: .whitespaces).hasPrefix("# ") {
@@ -199,50 +190,27 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var createdAt: Date
     public var resolvedAt: Date?
 
-    public init(
-        id: String = UUID().uuidString,
-        artifact: Artifact,
-        kind: ItemKind,
-        text: String,
-        anchor: String? = nil,
-        before: String? = nil,
-        after: String? = nil,
-        status: ItemStatus = .open,
-        rejectReason: String? = nil,
-        threadId: String? = nil,
-        parentId: String? = nil,
-        createdAt: Date = Date(),
-        resolvedAt: Date? = nil
-    ) {
-        self.id = id
+    public init(artifact: Artifact, kind: ItemKind, text: String, anchor: String? = nil,
+                before: String? = nil, after: String? = nil, parentId: String? = nil) {
+        self.id = UUID().uuidString
         self.artifact = artifact
         self.kind = kind
         self.text = text
         self.anchor = anchor
         self.before = before
         self.after = after
-        self.status = status
-        self.rejectReason = rejectReason
-        self.threadId = threadId
+        self.status = .open
         self.parentId = parentId
-        self.createdAt = createdAt
-        self.resolvedAt = resolvedAt
+        self.createdAt = Date()
     }
 
     public var isActive: Bool { status == .open || status == .todo || status == .stale }
     public var isFlagged: Bool { flagged == true }
 }
 
-public enum Stage: String, Codable, CaseIterable, Sendable {
-    case idea, exploring, outline, drafting, polish, ready
-}
-
 public struct PostMeta: Codable, Hashable, Sendable {
-    public var stage: Stage
     /// The post's name (toolbar, post list, folder slug). nil until named by the author or automatically.
     public var name: String?
-    /// Legacy (per-post audience persona); no longer used.
-    public var persona: String?
     public var createdAt: Date
     public var updatedAt: Date
     /// Text of each synced artifact (by raw value) when the piece was last known to be consistent.
@@ -254,10 +222,8 @@ public struct PostMeta: Codable, Hashable, Sendable {
     /// The post this one was extracted from (folder name).
     public var extractedFrom: String?
 
-    public init(stage: Stage = .idea, name: String? = nil, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
-        self.stage = stage
+    public init(name: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.name = name
-        self.persona = persona
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

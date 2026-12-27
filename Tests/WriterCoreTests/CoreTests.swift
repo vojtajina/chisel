@@ -39,11 +39,6 @@ func tempDir() -> URL {
     @Test func identicalTextIsOneSameOp() {
         #expect(DiffEngine.wordDiff("same text", "same text") == [.same("same text")])
     }
-
-    @Test func lineDiff() {
-        let ops = DiffEngine.lineDiff("a\nb\nc\n", "a\nB\nc\n")
-        #expect(ops == [.same("a\n"), .removed("b\n"), .added("B\n"), .same("c\n")])
-    }
 }
 
 @Suite struct TitleTests {
@@ -62,21 +57,15 @@ func tempDir() -> URL {
         #expect(PostTitle.remove(from: "# Old\n\nBody\n") == "Body\n")
         #expect(PostTitle.remove(from: "Body\n") == "Body\n")
     }
-
-    @Test func legacyArtifactNamesDecode() throws {
-        let json = #"["title","nostr","post","blurb","core"]"#
-        let a = try JSONCoding.decoder.decode([Artifact].self, from: Data(json.utf8))
-        #expect(a == [.title, .blurb, .post, .blurb, .core])
-        #expect(Artifact.allCases == [.core, .outline, .post, .title, .blurb])
-        #expect(Artifact.title.fileName == "post.md", "the title is post.md's H1")
-    }
 }
 
 @Suite struct ModelTests {
     @Test func itemRoundTrip() throws {
-        let item = Item(artifact: .post, kind: .edit, text: "tighten", before: "very very", after: "very",
-                        status: .rejected, rejectReason: "I like it", threadId: "s1", parentId: "p1",
-                        createdAt: Date(timeIntervalSince1970: 1_700_000_000))
+        var item = Item(artifact: .post, kind: .edit, text: "tighten", before: "very very", after: "very", parentId: "p1")
+        item.status = .rejected
+        item.rejectReason = "I like it"
+        item.threadId = "s1"
+        item.createdAt = Date(timeIntervalSince1970: 1_700_000_000)
         let data = try JSONCoding.encoder.encode([item])
         let back = try JSONCoding.decoder.decode([Item].self, from: data)
         #expect(back == [item])
@@ -107,7 +96,7 @@ func tempDir() -> URL {
         #expect(p.name.hasSuffix("-walking"))
         #expect(FileManager.default.fileExists(atPath: p.url(.post).path))
         #expect(VaultStore.readJSON([Item].self, from: p.items) == [])
-        #expect(VaultStore.readJSON(PostMeta.self, from: p.meta)?.stage == .idea)
+        #expect(VaultStore.readJSON(PostMeta.self, from: p.meta) != nil)
         let p2 = try store.createPost(name: "Walking", date: date)
         #expect(p2.folder != p.folder)
         #expect(store.isPostFolder(p.folder))
@@ -141,12 +130,6 @@ func tempDir() -> URL {
         // Existing files are never overwritten.
         store.ensureContextFiles()
         #expect(store.voiceText().contains("Dry"))
-    }
-
-    @Test func legacyMetaWithPersonaDecodes() throws {
-        let json = #"{"createdAt":"2026-11-28T12:00:00Z","persona":"general","stage":"drafting","updatedAt":"2026-11-28T12:00:00Z"}"#
-        let meta = try JSONCoding.decoder.decode(PostMeta.self, from: Data(json.utf8))
-        #expect(meta.stage == .drafting)
     }
 
     @Test func atomicWriteRead() throws {
@@ -192,11 +175,6 @@ func tempDir() -> URL {
         #expect(value.items == [ProposedItem(kind: .idea, text: "T1")])
     }
 
-    @Test func resultFallbackWithFences() throws {
-        let json = #"{"session_id":"x","result":"```json\n{\"items\":[]}\n```"}"#
-        #expect(try ClaudeRunner.decode(ItemsResponse.self, from: Data(json.utf8)).value.items.isEmpty)
-    }
-
     @Test func errorIsThrown() {
         let json = #"{"session_id":"x","is_error":true,"result":"Not logged in"}"#
         #expect(throws: ClaudeError.self) { try ClaudeRunner.decode(ItemsResponse.self, from: Data(json.utf8)) }
@@ -231,21 +209,6 @@ func tempDir() -> URL {
 }
 
 @Suite struct PersonaTests {
-    @Test func migratesFlatLayoutIntoPersona() throws {
-        let base = VaultStore(root: tempDir())
-        let post = try base.createPost(name: "Old post")
-        try VaultStore.write("Dry.", to: base.voiceURL)
-        try VaultStore.write("unrelated", to: base.writingURL.appendingPathComponent("_other/keep.md"))
-
-        let moved = try base.migrateToPersona(named: "Personal")
-        #expect(moved.count == 4)
-        #expect(try base.migrateToPersona(named: "Personal").isEmpty, "only once")
-        let personal = base.with(persona: "Personal")
-        #expect(personal.listPosts().map(\.folder.lastPathComponent) == [post.name])
-        #expect(personal.voiceText() == "Dry.")
-        #expect(FileManager.default.fileExists(atPath: base.writingURL.appendingPathComponent("_other/keep.md").path))
-        #expect(base.listPersonas() == ["Personal"])
-    }
 
     @Test func createAndSeparatePersonas() throws {
         let base = VaultStore(root: tempDir())

@@ -42,7 +42,6 @@ final class AppModel {
     @ObservationIgnored private var started = false
 
     init() {
-        Self.migrateDefaults(from: "local.writer-harness", to: UserDefaults.standard)
         vaultPath = defaults.string(forKey: "vaultPath") ?? ""
         writingFolder = defaults.string(forKey: "writingFolder") ?? "Writing"
         persona = defaults.string(forKey: "persona") ?? ""
@@ -50,16 +49,6 @@ final class AppModel {
         claudeModel = defaults.string(forKey: "claudeModel") ?? ""
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.git?.commitAllSync(message: "edits") }
-        }
-    }
-
-    /// The app used to be called Writer (bundle id local.writer-harness); carry its settings over once.
-    private static func migrateDefaults(from oldDomain: String, to defaults: UserDefaults) {
-        guard defaults.string(forKey: "vaultPath") == nil,
-              let old = UserDefaults.standard.persistentDomain(forName: oldDomain) else { return }
-        for (key, value) in old where key == "vaultPath" || key == "writingFolder" || key == "claudePath"
-            || key == "claudeModel" || key == "lastPost" || key.hasPrefix("gitDeclined.") {
-            defaults.set(value, forKey: key)
         }
     }
 
@@ -77,7 +66,6 @@ final class AppModel {
 
     var runner: ClaudeRunner { ClaudeRunner(claudePath: claudePath, model: claudeModel.isEmpty ? nil : claudeModel) }
 
-
     // MARK: Lifecycle
 
     func start() {
@@ -87,30 +75,20 @@ final class AppModel {
         watcher = FileWatcher(path: base.root.path) { [weak self] paths in
             MainActor.assumeIsolated { self?.filesChanged(paths) }
         }
-        // Snapshot outside edits first, so opening (which may migrate files) gets its own commits.
+        // Snapshot outside edits first, so they don't end up in Chisel's own commits.
         Task {
             if let git { _ = try? await git.commit(paths: nil, message: "edits") }
-            await preparePersonas(base)
+            preparePersonas(base)
             guard let store else { return }
             store.ensureContextFiles()
             openInitialPost(store)
         }
     }
 
-    /// Moves a pre-persona layout into a persona once, makes sure one exists, and picks the current one.
-    private func preparePersonas(_ base: VaultStore) async {
-        let name = "Personal"
-        if let moved = try? base.migrateToPersona(named: name), !moved.isEmpty {
-            if let last = defaults.string(forKey: "lastPost") {
-                let url = URL(fileURLWithPath: last)
-                defaults.set(base.with(persona: name).postsURL.appendingPathComponent(url.lastPathComponent).path,
-                             forKey: "lastPost.\(name)")
-            }
-            if let git { _ = try? await git.commit(paths: moved, message: "migrate: posts into persona \(name)") }
-            notice = "Your posts and voice/audience files moved to \(writingFolder)/\(name)/. Personas are in the Chisel menu."
-        }
+    /// Makes sure a persona exists and picks the current one.
+    private func preparePersonas(_ base: VaultStore) {
         var list = base.listPersonas()
-        if list.isEmpty, let created = try? base.createPersona(name) { list = [created] }
+        if list.isEmpty, let created = try? base.createPersona("Personal") { list = [created] }
         personas = list
         if !list.contains(persona) { persona = list.first ?? "" }
     }
@@ -154,8 +132,8 @@ final class AppModel {
            last.hasPrefix(store.postsURL.path + "/"),
            store.isPostFolder(URL(fileURLWithPath: last)) {
             open(URL(fileURLWithPath: last))
-        } else if let recent = mostRecentPost(store) {
-            open(recent)
+        } else if let recent = store.listPosts().first {
+            open(recent.folder)
         }
     }
 
@@ -166,17 +144,6 @@ final class AppModel {
         git = nil
         started = false
         start()
-    }
-
-    private func mostRecentPost(_ store: VaultStore) -> URL? {
-        let fm = FileManager.default
-        let urls = (try? fm.contentsOfDirectory(at: store.postsURL, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        return urls.filter { store.isPostFolder($0) }
-            .max { a, b in
-                let da = (try? a.appendingPathComponent("post.md").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                let db = (try? b.appendingPathComponent("post.md").resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-                return da < db
-            }
     }
 
     // MARK: History

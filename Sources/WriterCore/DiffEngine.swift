@@ -47,11 +47,6 @@ public enum DiffEngine {
         diff(tokenize(a), tokenize(b))
     }
 
-    /// Line-level diff for comparing whole-file versions.
-    public static func lineDiff(_ a: String, _ b: String) -> [DiffOp] {
-        diff(lines(a), lines(b))
-    }
-
     /// Splits into word runs, whitespace runs and single punctuation characters.
     public static func tokenize(_ s: String) -> [String] {
         enum Cls { case word, space, other }
@@ -80,20 +75,6 @@ public enum DiffEngine {
         }
         if !current.isEmpty { tokens.append(current) }
         return tokens
-    }
-
-    static func lines(_ s: String) -> [String] {
-        var out: [String] = []
-        var current = ""
-        for c in s {
-            current.append(c)
-            if c == "\n" {
-                out.append(current)
-                current = ""
-            }
-        }
-        if !current.isEmpty { out.append(current) }
-        return out
     }
 
     /// LCS diff of two token sequences, with adjacent ops of the same type merged.

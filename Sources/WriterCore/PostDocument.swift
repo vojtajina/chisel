@@ -39,51 +39,13 @@ public final class PostDocument {
         self.store = store
         self.git = git
         self.runner = runner
-        self.meta = VaultStore.readJSON(PostMeta.self, from: paths.meta)
-            ?? PostMeta()
-        let migrated = Self.migrateLegacyFiles(paths)
+        self.meta = VaultStore.readJSON(PostMeta.self, from: paths.meta) ?? PostMeta()
         reload()
         if meta.syncBaseline == nil {
             // Start tracking from what's there now; written with the next save.
-            meta.syncBaseline = Dictionary(uniqueKeysWithValues: Sync.artifacts.map { ($0.rawValue, Sync.comparable($0, text($0))) })
+            meta.syncBaseline = Readiness.basis(Sync.artifacts, texts)
             try? VaultStore.writeJSON(meta, to: paths.meta)
         }
-        if !migrated.isEmpty {
-            // Re-save items so legacy artifact names ("title", "nostr") are rewritten.
-            save(message: "migrate: title into post.md, nostr.md → blurb.md",
-                 extra: migrated + [paths.folder.appendingPathComponent("title.md"), paths.folder.appendingPathComponent("nostr.md")])
-        }
-    }
-
-    /// Older posts had title.md and nostr.md. Folds the title into post.md's H1 and renames nostr.md.
-    /// Returns the files it changed.
-    static func migrateLegacyFiles(_ paths: PostPaths) -> [URL] {
-        let fm = FileManager.default
-        var changed: [URL] = []
-        let titleURL = paths.folder.appendingPathComponent("title.md")
-        if fm.fileExists(atPath: titleURL.path) {
-            let title = VaultStore.read(titleURL).trimmingCharacters(in: .whitespacesAndNewlines)
-            let post = VaultStore.read(paths.url(.post))
-            if !title.isEmpty, PostTitle.extract(post) == nil {
-                try? VaultStore.write(PostTitle.set(title, in: post), to: paths.url(.post))
-                changed.append(paths.url(.post))
-            }
-            try? fm.removeItem(at: titleURL)
-            changed.append(titleURL)
-        }
-        let nostrURL = paths.folder.appendingPathComponent("nostr.md")
-        if fm.fileExists(atPath: nostrURL.path) {
-            if fm.fileExists(atPath: paths.url(.blurb).path) {
-                if VaultStore.read(paths.url(.blurb)).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    try? fm.removeItem(at: paths.url(.blurb))
-                    try? fm.moveItem(at: nostrURL, to: paths.url(.blurb))
-                }
-            } else {
-                try? fm.moveItem(at: nostrURL, to: paths.url(.blurb))
-            }
-            changed.append(paths.url(.blurb))
-        }
-        return changed
     }
 
     // MARK: Loading
@@ -278,15 +240,6 @@ public final class PostDocument {
         update(id, message: "items: done") { $0.status = .done; $0.resolvedAt = Date() }
     }
 
-    public func reopen(_ id: String) {
-        update(id, message: "items: reopen") {
-            $0.status = $0.kind == .feedback && $0.status == .done ? .todo : .open
-            $0.rejectReason = nil
-            $0.resolvedAt = nil
-        }
-        revalidateEdits()
-    }
-
     /// Removes every unresolved item on an artifact, with its thread and the options proposed in it.
     /// Resolved items stay, so Claude still knows what was rejected or done. History keeps the rest.
     /// `keepFlagged`: leave the items the author marked must-fix.
@@ -319,13 +272,6 @@ public final class PostDocument {
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         change(&items[idx])
         save(message: message)
-    }
-
-    // MARK: Meta
-
-    public func setStage(_ stage: Stage) {
-        meta.stage = stage
-        save(message: "meta: stage \(stage.rawValue)")
     }
 
     // MARK: Name
@@ -426,7 +372,7 @@ public final class PostDocument {
             var item = Item(artifact: artifact, kind: p.kind, text: p.text.trimmingCharacters(in: .whitespacesAndNewlines),
                             anchor: p.anchor?.isEmpty == true ? nil : p.anchor, parentId: parentId)
             if p.kind == .title {
-                item.text = item.text.trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespaces))
+                item.text = PostTitle.clean(item.text)
                 item.anchor = nil
                 item.titleNote = p.note?.isEmpty == false ? p.note : nil
             }
@@ -467,7 +413,7 @@ public final class PostDocument {
         }
         let current = text(target)
         let after = p.kind == .title
-            ? p.text.trimmingCharacters(in: CharacterSet(charactersIn: "#\"“”").union(.whitespacesAndNewlines))
+            ? PostTitle.clean(p.text.trimmingCharacters(in: .whitespacesAndNewlines))
             : p.text.trimmingCharacters(in: .whitespacesAndNewlines) + (target == .title ? "" : "\n")
         let empty = current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         var e = ProposedItem(kind: .edit, artifact: target, text: "", before: empty ? "" : current, after: after)
@@ -573,9 +519,12 @@ public final class PostDocument {
         guard !isEmpty(.core) else { return }
         meta.pinnedCore = Sync.comparable(.core, text(.core))
         save(message: "core: pin")
-        if meta.verdicts?[ReadinessCheck.worthSharing.rawValue].map({ Readiness.isCurrent($0, texts) }) != true {
-            Task { await checkWorth() }
-        }
+        if !worthJudged { Task { await checkWorth() } }
+    }
+
+    /// Claude has judged the current core message.
+    private var worthJudged: Bool {
+        meta.verdicts?[ReadinessCheck.worthSharing.rawValue].map { Readiness.isCurrent($0, texts) } == true
     }
 
     public func unpinCore() {
@@ -621,9 +570,7 @@ public final class PostDocument {
         busy.insert("ready")
         defer { busy.remove("ready") }
         lastError = nil
-        if isCorePinned, meta.verdicts?[ReadinessCheck.worthSharing.rawValue].map({ Readiness.isCurrent($0, texts) }) != true {
-            await checkWorth()
-        }
+        if isCorePinned && !worthJudged { await checkWorth() }
         let ctx = context()
         do {
             let (_, r) = try await runner.run(ReadyResponse.self,
@@ -703,7 +650,7 @@ public final class PostDocument {
         let ctx = context()
         guard let (_, r) = try? await runner.run(ItemsResponse.self,
                                                  prompt: Prompts.seamPrompt(post: text(.post), removed: removed, ctx),
-                                                 system: Prompts.system(ctx), schema: Prompts.seamSchema) else { return }
+                                                 system: Prompts.system(ctx), schema: Prompts.itemsSchema) else { return }
         let edits = r.items.filter { $0.kind == .edit && ($0.artifact ?? .post) == .post && !($0.before ?? "").isEmpty }
         let new = makeItems(Array(edits.prefix(1)), defaultArtifact: .post, parentId: nil).filter { $0.status == .open }
         guard !new.isEmpty else { return }

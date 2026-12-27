@@ -219,7 +219,8 @@ struct WriterTextView: NSViewRepresentable {
             tv.isEditable = true
             if let b = beforePreview {
                 let length = storage.length
-                tv.selectedRanges = b.selection.filter { NSMaxRange($0.rangeValue) <= length }.ifEmpty([NSValue(range: NSRange(location: length, length: 0))])
+                let kept = b.selection.filter { NSMaxRange($0.rangeValue) <= length }
+                tv.selectedRanges = kept.isEmpty ? [NSValue(range: NSRange(location: length, length: 0))] : kept
                 if let clip = tv.enclosingScrollView?.contentView {
                     clip.setBoundsOrigin(b.scroll)
                     tv.enclosingScrollView?.reflectScrolledClipView(clip)
@@ -263,10 +264,6 @@ struct WriterTextView: NSViewRepresentable {
             }
         }
     }
-}
-
-private extension Array {
-    func ifEmpty(_ fallback: Self) -> Self { isEmpty ? fallback : self }
 }
 
 // MARK: - Text view
