@@ -175,6 +175,8 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var after: String?
     /// For title candidates: why it works, what's risky, how it reads.
     public var titleNote: TitleNote?
+    /// Proposed by the consistency check after another part of the piece changed.
+    public var fromSync: Bool?
     public var status: ItemStatus
     public var rejectReason: String?
     /// Claude CLI session id of this item's discussion thread.
@@ -229,6 +231,8 @@ public struct PostMeta: Codable, Hashable, Sendable {
     public var persona: String?
     public var createdAt: Date
     public var updatedAt: Date
+    /// Text of each synced artifact (by raw value) when the piece was last known to be consistent.
+    public var syncBaseline: [String: String]?
 
     public init(stage: Stage = .idea, name: String? = nil, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.stage = stage

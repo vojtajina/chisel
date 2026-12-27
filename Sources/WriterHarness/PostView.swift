@@ -104,12 +104,22 @@ private struct TabButton: View {
 
     var body: some View {
         let selected = model.artifact == artifact
+        let proposals = doc.proposalCount(artifact)
+        let others = doc.activeCount(artifact)
         Button { model.artifact = artifact } label: {
             Text(artifact.label)
                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? .primary : (doc.isEmpty(artifact) ? .tertiary : .secondary))
                 .overlay(alignment: .topTrailing) {
-                    if doc.activeCount(artifact) > 0 {
+                    // Blue: changes to apply or reject. Orange: other things to review.
+                    if proposals > 0 {
+                        Text("\(proposals)")
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3.5).padding(.vertical, 0.5)
+                            .background(Color.accentColor, in: Capsule())
+                            .offset(x: 11, y: -5)
+                    } else if others > 0 {
                         Circle().fill(Color.orange).frame(width: 5, height: 5).offset(x: 6, y: 0)
                     }
                 }
@@ -123,6 +133,8 @@ private struct TabButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+        .help(proposals > 0 ? "\(proposals) proposed change\(proposals == 1 ? "" : "s") to apply or reject"
+              : others > 0 ? "\(others) item\(others == 1 ? "" : "s") to review" : "")
     }
 }
 

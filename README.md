@@ -68,6 +68,17 @@ The side panel lists only what's still waiting on you. Resolved items leave it (
 The chat box at the bottom of the panel starts your own discussion about the current tab, or about
 the text selected in the editor. Claude can answer with options and edits there too; **Close** ends it.
 
+### Keeping the parts in sync
+
+Core, Outline, Body and Title should agree. Chisel compares each with its text from the last time they
+agreed. When one has changed enough to matter (not typo fixes), Claude checks whether the others still
+fit and proposes edits for what doesn't (⟳ in the side panel). If the body has drifted from the core
+message, it offers both directions: update the core, or bring the body back. Nothing changes until you
+apply a proposal; ⌘Z or History reverts one you applied.
+
+Checks run when you switch tabs, after you apply a change, and after 10 seconds without typing.
+Tabs with proposed changes waiting show a small blue count.
+
 Older posts with `title.md`/`nostr.md` are migrated automatically when opened.
 
 Edits made in Obsidian are picked up live. Pending AI edits whose text you've changed are marked stale and can be regenerated.

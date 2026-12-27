@@ -266,3 +266,19 @@ func tempDir() -> URL {
         #expect(base.listPersonas().count == 2, "posts aren't personas")
     }
 }
+
+@Suite struct SyncGateTests {
+    @Test func smallChangesDontCountBigOnesDo() {
+        #expect(!Sync.isSignificant(.core, old: "Walking clears the mind.", new: "Walking clears the  mind!"))
+        #expect(!Sync.isSignificant(.core, old: "Walking clears the mind.", new: "Walking clears the minds."))
+        #expect(Sync.isSignificant(.core, old: "Walking clears the mind.", new: "Running sharpens the mind."))
+        #expect(!Sync.isSignificant(.title, old: "Why I walk", new: "Why I Walk"))
+        #expect(Sync.isSignificant(.title, old: "Why I walk", new: "Slow walks, fast ideas"))
+        let body = String(repeating: "I walk every morning and think about things. ", count: 20)
+        #expect(!Sync.isSignificant(.post, old: "# A\n\n" + body, new: "# Totally different title\n\n" + body),
+                "the title is tracked separately")
+        #expect(!Sync.isSignificant(.post, old: body, new: body + "Really."))
+        #expect(Sync.isSignificant(.post, old: body, new: body + String(repeating: "Running is better than walking. ", count: 6)))
+        #expect(Sync.isSignificant(.outline, old: "", new: "- one\n- two\n- three"))
+    }
+}

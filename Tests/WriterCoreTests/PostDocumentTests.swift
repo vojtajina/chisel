@@ -229,6 +229,59 @@ struct FakeClaude {
         #expect(doc.item(alts[0].id)?.status == .rejected, "the other option for that passage is dismissed, not stale")
     }
 
+    @Test func significantChangeProposesEditsElsewhere() async throws {
+        let doc = try makeDoc(post: "# Why I walk\n\nWalking clears my head. I walk every morning.\n")
+        doc.setText("Walking clears my head.", for: .core)
+        doc.setText("- mornings\n- clear head", for: .outline)
+        doc.autoSync = true
+        doc.syncIdleDelay = .seconds(60)
+        // Filling core and outline is a change; the body and title are checked against them.
+        fake.respond(#"{"items":[]}"#)
+        await doc.checkSync()
+        #expect(fake.lastPrompt.contains("find what in \"post\", \"title\" no longer fits"))
+        #expect(doc.items.isEmpty && doc.lastError == nil)
+        // From here on everything is in sync.
+        #expect(doc.unsyncedArtifacts().isEmpty)
+
+        doc.setText("Walking clears my head!", for: .core)  // tiny
+        #expect(doc.unsyncedArtifacts().isEmpty)
+
+        fake.respond(#"{"items":[{"kind":"edit","artifact":"outline","text":"Core is now about running","before":"- clear head","after":"- running sharpens focus"},{"kind":"edit","artifact":"core","text":"x","before":"Running","after":"Jogging"},{"kind":"edit","artifact":"title","text":"Title still says walk","before":"Why I walk","after":"Why I run"},{"kind":"feedback","artifact":"post","text":"Body still argues for walking","anchor":"Walking clears my head."}]}"#)
+        doc.setText("Running sharpens my focus.", for: .core)
+        #expect(doc.unsyncedArtifacts() == [.core])
+        await doc.checkSync()
+        #expect(fake.lastPrompt.contains("<changes_since_last_in_sync>\n<core>\n<before>\nWalking clears my head.\n</before>"))
+        #expect(doc.items.count == 3, "no edits to the part that changed")
+        #expect(doc.items.allSatisfy { $0.fromSync == true })
+        #expect(doc.proposalCount(.outline) == 1 && doc.proposalCount(.title) == 1)
+        #expect(doc.unsyncedArtifacts().isEmpty, "the change is handled")
+
+        // Taking a proposal doesn't start another round.
+        let outlineEdit = try #require(doc.items.first { $0.artifact == .outline })
+        fake.respond(#"{"items":[{"kind":"feedback","artifact":"core","text":"should not appear"}]}"#)
+        doc.accept(outlineEdit.id)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(doc.text(.outline) == "- mornings\n- running sharpens focus")
+        #expect(doc.unsyncedArtifacts().isEmpty)
+        #expect(!doc.items.contains { $0.text == "should not appear" })
+
+        doc.clearItems(.title)
+        #expect(doc.proposalCount(.title) == 0)
+        #expect(doc.items.contains { $0.artifact == .post && $0.isActive }, "clearing is per tab")
+    }
+
+    @Test func idleTypingTriggersCheck() async throws {
+        let doc = try makeDoc(post: "# Why I walk\n\nWalking clears my head.\n")
+        doc.autoSync = true
+        doc.syncIdleDelay = .milliseconds(100)
+        fake.respond(#"{"items":[{"kind":"edit","artifact":"title","text":"t","before":"Why I walk","after":"Why I run"}]}"#)
+        doc.setText("# Why I walk\n\nRunning, not walking, is what clears my head. I switched last spring and never looked back.\n", for: .post)
+        doc.setText("# Why I walk\n\nRunning, not walking, is what clears my head. I switched last spring and never looked back at all.\n", for: .post)
+        for _ in 0..<100 where doc.proposalCount(.title) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(doc.proposalCount(.title) == 1)
+        #expect(fake.argsLog.components(separatedBy: "--output-format").count - 1 == 1, "debounced into one check")
+    }
+
     @Test func applyingOneOfSeveralThreadEditsKeepsTheRest() async throws {
         let doc = try makeDoc(post: "Walking is good. I walk every day.")
         fake.respond(#"{"items":[{"kind":"feedback","text":"Tighten"}]}"#)
@@ -402,6 +455,20 @@ struct LiveClaudeTests {
         """, to: paths.url(.post))
         let doc = PostDocument(paths: paths, store: store, git: nil,
                                runner: ClaudeRunner(claudePath: ClaudeRunner.locateClaude()))
+
+        // Consistency: the core changes direction; the title and body should get proposals.
+        doc.autoSync = true
+        doc.setText("Walking is good for you.", for: .core)
+        doc.setText("# Morning walks\n\n" + doc.text(.post), for: .post)
+        await doc.checkSync()  // establishes the core
+        doc.setText("Podcasts on walks are fine; ideas come from reading afterwards, not from the walk.", for: .core)
+        await doc.checkSync()
+        #expect(doc.lastError == nil)
+        for i in doc.items where i.fromSync == true {
+            print("SYNC:", i.artifact, i.kind, "|", i.text, "|", i.before ?? i.anchor ?? "", "→", i.after ?? "")
+        }
+        doc.clearItems(.core); doc.clearItems(.post); doc.clearItems(.title)
+        doc.autoSync = false
 
         await doc.run(.feedback, on: .post)
         #expect(doc.lastError == nil)

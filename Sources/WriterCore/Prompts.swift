@@ -244,6 +244,41 @@ public enum Prompts {
         context(ctx) + "\n<task>\n" + task(action, artifact, selection: selection) + "\n</task>"
     }
 
+    // MARK: Consistency
+
+    public static func syncPrompt(changes: [(artifact: Artifact, before: String, after: String)],
+                                  targets: [Artifact], _ ctx: PostContext) -> String {
+        var s = context(ctx) + "\n<changes_since_last_in_sync>\n"
+        for c in changes {
+            s += "<\(c.artifact.rawValue)>\n<before>\n\(c.before.isEmpty ? "(empty)" : c.before)\n</before>\n"
+            s += "<after>\n\(c.after)\n</after>\n</\(c.artifact.rawValue)>\n"
+        }
+        s += "</changes_since_last_in_sync>\n"
+        let names = targets.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+        s += """
+
+        <task>
+        The core message, outline, body (post) and title must stay consistent with each other. The \
+        author just changed some of them (above, compared with when they last agreed). First decide \
+        whether the changes alter meaning or direction, not just wording. If not, return no items.
+
+        If they do, find what in \(names) no longer fits, and propose the smallest edits that bring it in \
+        line: edit items targeting those artifacts, "before" copied exactly from their current text. \
+        Touch only what conflicts and keep the author's wording elsewhere. Never fill an empty artifact. \
+        In the body, edit only the conflicting passages; if more than a passage would need rewriting, \
+        use a feedback item anchored to it instead.
+
+        If the body changed and now argues something different from the core message, offer both \
+        directions and let the author pick: an edit to the core that matches the body, and a feedback \
+        item on the body pointing to where it drifted from the core.
+
+        Don't duplicate suggestions that are still open. Each item's "text" is a one-line reason \
+        (e.g. "The core now says X; the outline still says Y").
+        </task>
+        """
+        return s
+    }
+
     // MARK: Threads
 
     static let threadRules = """

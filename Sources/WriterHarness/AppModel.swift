@@ -16,7 +16,10 @@ final class AppModel {
 
     // UI state
     var doc: PostDocument?
-    var artifact: Artifact = .post
+    var artifact: Artifact = .post {
+        // Leaving a tab is a natural point to check the others still fit.
+        didSet { if oldValue != artifact, let doc { Task { await doc.checkSync() } } }
+    }
     var showItems = false
     var selectedItemId: String?
     /// Bumped to ask the editor to scroll to the selected item's text (again, even if already selected).
@@ -241,6 +244,7 @@ final class AppModel {
             if self.artifact == a { self.showItems = true }
         }
         d.autoNames = true
+        d.autoSync = true
         doc = d
         d.autoNameIfReady()
         artifact = .post

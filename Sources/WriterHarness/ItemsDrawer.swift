@@ -15,6 +15,9 @@ struct ItemsDrawer: View {
                 if busy {
                     ProgressView().controlSize(.small)
                     Text("Claude is reading…")
+                } else if doc.isBusy(key: "sync") {
+                    ProgressView().controlSize(.small)
+                    Text("Checking the parts still fit…")
                 } else {
                     Text(shown.isEmpty ? "" : "\(shown.count) to review")
                 }
@@ -130,7 +133,8 @@ struct ItemRow: View {
     @State private var expanded = false
 
     private var icon: String {
-        switch item.kind {
+        if item.fromSync == true { return "arrow.triangle.2.circlepath" }
+        return switch item.kind {
         case .feedback: "text.bubble"
         case .idea: "lightbulb"
         case .edit: "pencil"

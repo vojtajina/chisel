@@ -24,6 +24,11 @@ public final class PostDocument {
     /// Name the post automatically once it has enough content (the app turns this on).
     @ObservationIgnored public var autoNames = false
     @ObservationIgnored private var autoNameTried = false
+    /// Check consistency automatically after idle typing and applied changes (the app turns this on).
+    @ObservationIgnored public var autoSync = false
+    @ObservationIgnored public var syncIdleDelay: Duration = .seconds(10)
+    @ObservationIgnored private var syncTimer: Task<Void, Never>?
+    @ObservationIgnored private var syncAgain = false
 
     public init(paths: PostPaths, store: VaultStore, git: GitHistory?, runner: ClaudeRunner) {
         self.paths = paths
@@ -34,6 +39,11 @@ public final class PostDocument {
             ?? PostMeta()
         let migrated = Self.migrateLegacyFiles(paths)
         reload()
+        if meta.syncBaseline == nil {
+            // Start tracking from what's there now; written with the next save.
+            meta.syncBaseline = Dictionary(uniqueKeysWithValues: Sync.artifacts.map { ($0.rawValue, Sync.comparable($0, text($0))) })
+            try? VaultStore.writeJSON(meta, to: paths.meta)
+        }
         if !migrated.isEmpty {
             // Re-save items so legacy artifact names ("title", "nostr") are rewritten.
             save(message: "migrate: title into post.md, nostr.md → blurb.md",
@@ -145,6 +155,9 @@ public final class PostDocument {
             ($0.parentId.map { item($0)?.isActive == true } ?? true) }
     }
 
+    /// Proposed changes (diffs) on an artifact waiting to be applied or rejected.
+    public func proposalCount(_ a: Artifact) -> Int { decorations(a).filter { $0.kind == .edit }.count }
+
     public func isBusy(_ a: Artifact) -> Bool {
         AIAction.allCases.contains { busy.contains("\($0.rawValue).\(a.rawValue)") }
     }
@@ -216,7 +229,12 @@ public final class PostDocument {
         }
         item.resolvedAt = item.status == .done ? Date() : nil
         items[idx] = item
+        if item.fromSync == true {
+            // The author took the proposal: that part is in sync again, no new check for it.
+            for a in touched { setBaseline(a) }
+        }
         save(message: message, artifacts: touched)
+        if !touched.isEmpty && item.fromSync != true { Task { await checkSync() } }
     }
 
     /// An accepted change resolves the feedback it was discussed under, once no other option
@@ -424,6 +442,83 @@ public final class PostDocument {
         return e.before == nil ? nil : e
     }
 
+    // MARK: Consistency
+
+    private func setBaseline(_ a: Artifact) {
+        guard Sync.artifacts.contains(a) else { return }
+        meta.syncBaseline = meta.syncBaseline ?? [:]
+        meta.syncBaseline?[a.rawValue] = Sync.comparable(a, text(a))
+        if a == .post { meta.syncBaseline?[Artifact.title.rawValue] = Sync.comparable(.title, text(.title)) }
+    }
+
+    /// Checks consistency once typing has been idle for a while.
+    public func scheduleSync() {
+        guard autoSync else { return }
+        syncTimer?.cancel()
+        let delay = syncIdleDelay
+        syncTimer = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.checkSync()
+        }
+    }
+
+    /// Artifacts that changed significantly since the piece was last in sync.
+    public func unsyncedArtifacts() -> [Artifact] {
+        let base = meta.syncBaseline ?? [:]
+        return Sync.artifacts.filter { Sync.isSignificant($0, old: base[$0.rawValue] ?? "", new: text($0)) }
+    }
+
+    /// If a part changed significantly, asks Claude what in the other parts no longer fits and adds
+    /// its proposals as edits. Changes are compared with the last synced text, so small edits add up.
+    public func checkSync() async {
+        guard autoSync else { return }
+        syncTimer?.cancel()
+        guard !busy.contains("sync") else { syncAgain = true; return }
+        let changed = unsyncedArtifacts()
+        guard !changed.isEmpty else { return }
+        let base = meta.syncBaseline ?? [:]
+        let changes = changed.map { (artifact: $0, before: base[$0.rawValue] ?? "", after: text($0)) }
+        let targets = Sync.artifacts.filter { !changed.contains($0) && !isEmpty($0) }
+        // These changes are handled from here on; later edits are compared with this version.
+        for a in changed { setBaseline(a) }
+        guard !targets.isEmpty else {
+            try? VaultStore.writeJSON(meta, to: paths.meta)
+            return
+        }
+
+        busy.insert("sync")
+        defer {
+            busy.remove("sync")
+            if syncAgain { syncAgain = false; Task { await checkSync() } }
+        }
+        let ctx = context()
+        do {
+            let (_, response) = try await runner.run(
+                ItemsResponse.self,
+                prompt: Prompts.syncPrompt(changes: changes, targets: targets, ctx),
+                system: Prompts.system(ctx), schema: Prompts.itemsSchema)
+            // Edits only on the parts that didn't change (never filling empty ones); feedback anywhere synced.
+            let proposed = response.items.filter { p in
+                let a = p.artifact ?? .post
+                switch p.kind {
+                case .edit: return targets.contains(a) && !(p.before ?? "").isEmpty
+                case .feedback: return Sync.artifacts.contains(a)
+                default: return false
+                }
+            }
+            var new = makeItems(proposed, defaultArtifact: .post, parentId: nil)
+            for i in new.indices { new[i].fromSync = true }
+            items.append(contentsOf: new)
+            save(message: "sync: \(changed.map(\.rawValue).joined(separator: ", ")) changed (\(new.count) proposals)")
+            for a in Set(new.map(\.artifact)) { onNewItems?(a) }
+        } catch {
+            // Try again next time.
+            for c in changes { meta.syncBaseline?[c.artifact.rawValue] = c.before }
+            lastError = error.localizedDescription
+        }
+    }
+
     // MARK: Threads
 
     public func messages(for itemId: String) -> [ThreadMessage] { threads[itemId] ?? [] }
@@ -562,6 +657,7 @@ public final class PostDocument {
             try writeText(text, to: a)
             revalidateEdits()
             autoNameIfReady()
+            scheduleSync()
         } catch {
             lastError = error.localizedDescription
         }
