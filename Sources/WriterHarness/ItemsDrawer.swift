@@ -8,8 +8,11 @@ struct ItemsDrawer: View {
     let artifact: Artifact
 
     var body: some View {
-        let shown = doc.topLevelItems(artifact).filter(\.isActive).sorted { $0.createdAt < $1.createdAt }
-        let busy = doc.isBusy(artifact)
+        // What the author flagged as must-fix comes first.
+        let shown = doc.topLevelItems(artifact).filter(\.isActive)
+            .sorted { ($0.isFlagged ? 0 : 1, $0.createdAt) < ($1.isFlagged ? 0 : 1, $1.createdAt) }
+        let flagged = shown.filter(\.isFlagged).count
+        let busy = doc.isBusy(artifact) || (artifact == .post && doc.isBusy(key: "ready"))
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 if busy {
@@ -19,10 +22,18 @@ struct ItemsDrawer: View {
                     ProgressView().controlSize(.small)
                     Text("Checking the parts still fit…")
                 } else {
-                    Text(shown.isEmpty ? "" : "\(shown.count) to review")
+                    Text(shown.isEmpty ? "" : "\(shown.count) to review" + (flagged > 0 ? " · \(flagged) flagged" : ""))
                 }
                 Spacer()
-                if !shown.isEmpty {
+                if flagged > 0 && flagged < shown.count {
+                    Menu("Clear") {
+                        Button("Clear Unflagged") { doc.clearItems(artifact, keepFlagged: true) }
+                        Button("Clear All") { doc.clearItems(artifact) }
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Remove feedback, ideas and edits on this \(artifact.longLabel)")
+                } else if !shown.isEmpty {
                     Button("Clear All") { doc.clearItems(artifact) }
                         .buttonStyle(.borderless)
                         .help("Remove all feedback, ideas and edits on this \(artifact.longLabel)")
@@ -157,9 +168,9 @@ struct ItemRow: View {
         let selected = model.selectedItemId == item.id
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: icon)
+                Image(systemName: item.isFlagged ? "flag.fill" : icon)
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(item.isFlagged ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tertiary))
                     .frame(width: 14)
                 VStack(alignment: .leading, spacing: 6) {
                     if item.kind == .edit {
@@ -176,6 +187,13 @@ struct ItemRow: View {
                     }
                     if let note = item.titleNote {
                         TitleNoteView(note: note)
+                    }
+                    if let tag = item.tag {
+                        Text(tag == .scope ? "out of scope" : "voice")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.12), in: Capsule())
                     }
                     if let anchor = item.anchor {
                         Text("“\(anchor)”")
@@ -236,10 +254,16 @@ struct ItemRow: View {
                 Button("Done", systemImage: "checkmark") { doc.markDone(item.id) }
                     .help("Addressed — remove from the list")
                 if item.status == .open { rejectButton }
+                flagButton
                 discussButton
+                if item.tag == .scope, item.passage != nil {
+                    Button("Extract into new post", systemImage: "arrow.up.right.square") { model.extract(item.id) }
+                        .help("Move this passage, word for word, into a new post and cut it from this one")
+                }
             case .open:
                 Button(acceptLabel, systemImage: "checkmark", action: accept)
                 rejectButton
+                if !nested { flagButton }
                 discussButton
             case .stale:
                 if doc.isBusy(key: "regen.\(item.id)") {
@@ -258,6 +282,14 @@ struct ItemRow: View {
         .labelStyle(.titleAndIcon)
         .font(.caption)
         .foregroundStyle(.secondary)
+    }
+
+    private var flagButton: some View {
+        Button { doc.toggleFlag(item.id) } label: {
+            Image(systemName: item.isFlagged ? "flag.fill" : "flag")
+        }
+        .foregroundStyle(item.isFlagged ? Color.red : .secondary)
+        .help(item.isFlagged ? "Flagged as must-fix. Click to unflag (⇧⌘M)" : "Must fix before it's done (⇧⌘M)")
     }
 
     private var rejectButton: some View {

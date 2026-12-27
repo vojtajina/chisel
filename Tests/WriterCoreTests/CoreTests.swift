@@ -282,3 +282,88 @@ func tempDir() -> URL {
         #expect(Sync.isSignificant(.outline, old: "", new: "- one\n- two\n- three"))
     }
 }
+
+@Suite struct ReadinessTests {
+    func input(core: String = "", post: String = "", meta: PostMeta = PostMeta(), items: [Item] = [],
+               voice: Bool = true, length: LengthRange? = nil) -> ReadinessInput {
+        ReadinessInput(texts: [.core: core, .post: post, .title: PostTitle.extract(post) ?? ""], meta: meta,
+                       items: items, voiceDescribed: voice, length: length)
+    }
+
+    func state(_ results: [CheckResult], _ c: ReadinessCheck) -> CheckState? {
+        results.first { $0.check == c }?.state
+    }
+
+    @Test func lengthRangeParsing() {
+        #expect(LengthRange.parse("# Audience\n\nLength: 800–1,500 words\n") == LengthRange(min: 800, max: 1500))
+        #expect(LengthRange.parse("- **Target length:** 600 to 900 words") == LengthRange(min: 600, max: 900))
+        #expect(LengthRange.parse("I like length in posts") == nil)
+        #expect(LengthRange.parse("Length: 900-600 words") == nil)
+    }
+
+    @Test func emptyPostHasNothingPassingButFlagsAndOffChecks() {
+        let r = Readiness.evaluate(input(voice: false))
+        #expect(state(r, .corePinned) == .fail)
+        #expect(state(r, .worthSharing) == .pending)
+        #expect(state(r, .written) == .fail)
+        #expect(state(r, .flagged) == .pass)
+        #expect(state(r, .voice) == .off && state(r, .length) == .off)
+        #expect(!Readiness.isReady(r))
+    }
+
+    @Test func pinSurvivesSmallEditsNotBigOnes() {
+        var meta = PostMeta()
+        meta.pinnedCore = Sync.comparable(.core, "Ideas come from reading after the walk.")
+        #expect(Readiness.isCorePinned(meta, core: "Ideas come from reading after a walk."))
+        #expect(!Readiness.isCorePinned(meta, core: "Walking itself is where the ideas show up for me."))
+        #expect(!Readiness.isCorePinned(PostMeta(), core: "Anything"))
+    }
+
+    @Test func everythingPassingIsReadyAndVerdictsGoStale() {
+        let core = "Ideas come from reading after the walk."
+        let post = "# Read after you walk\n\nI used to think walking gave me ideas. It doesn't; reading afterwards does.\n"
+        var meta = PostMeta()
+        meta.pinnedCore = Sync.comparable(.core, core)
+        let texts: [Artifact: String] = [.core: core, .post: post]
+        meta.verdicts = [
+            "worthSharing": Verdict(pass: true, reason: "Specific.", basis: Readiness.basis([.core], texts)),
+            "delivers": Verdict(pass: true, reason: "Yes.", basis: Readiness.basis([.core, .post], texts)),
+            "voice": Verdict(pass: true, reason: "Sounds right.", basis: Readiness.basis([.post], texts)),
+        ]
+        let r = Readiness.evaluate(input(core: core, post: post, meta: meta, length: LengthRange(min: 5, max: 100)))
+        #expect(Readiness.isReady(r), "\(r.filter { $0.state != .pass })")
+
+        // A flagged item blocks; a voice item blocks until dealt with.
+        let flagged = { var i = Item(artifact: .post, kind: .feedback, text: "x"); i.flagged = true; return i }()
+        #expect(state(Readiness.evaluate(input(core: core, post: post, meta: meta, items: [flagged])), .flagged) == .fail)
+        let voiceItem = { var i = Item(artifact: .post, kind: .feedback, text: "generic"); i.tag = .voice; return i }()
+        #expect(state(Readiness.evaluate(input(core: core, post: post, meta: meta, items: [voiceItem])), .voice) == .fail)
+
+        // Rewriting the body outdates delivers and voice.
+        let rewritten = "# Read after you walk\n\nThis is a completely different body now about cooking pasta at home with friends, sauces, timing and the joy of feeding people.\n"
+        let r2 = Readiness.evaluate(input(core: core, post: rewritten, meta: meta))
+        #expect(state(r2, .delivers) == .pending && state(r2, .voice) == .pending)
+        #expect(state(r2, .worthSharing) == .pass)
+    }
+
+    @Test func failingVerdictCanBeOverridden() {
+        let core = "Walking is good for you."
+        var meta = PostMeta()
+        meta.pinnedCore = Sync.comparable(.core, core)
+        var v = Verdict(pass: false, reason: "A truism.", questions: ["What did you find?"],
+                        basis: Readiness.basis([.core], [.core: core]))
+        meta.verdicts = ["worthSharing": v]
+        let failing = Readiness.evaluate(input(core: core, meta: meta)).first { $0.check == .worthSharing }!
+        #expect(failing.state == .fail && failing.canOverride && failing.questions == ["What did you find?"])
+        v.overridden = true
+        meta.verdicts = ["worthSharing": v]
+        #expect(state(Readiness.evaluate(input(core: core, meta: meta)), .worthSharing) == .pass)
+    }
+
+    @Test func cuttingTidiesWhitespace() {
+        #expect(PostDocument.cut("Second para.", from: "First para.\n\nSecond para.\n\nThird para.\n") == "First para.\n\nThird para.\n")
+        #expect(PostDocument.cut("Detour here.", from: "One. Detour here. Two.") == "One. Two.")
+        #expect(PostDocument.cut("End.", from: "Start.\n\nEnd.\n") == "Start.\n")
+        #expect(PostDocument.cut("Start.", from: "Start.\n\nEnd.\n") == "End.\n")
+    }
+}

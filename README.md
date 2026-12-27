@@ -15,6 +15,15 @@ time, and helps you see when the piece is done. It should never get restrictive:
 write, skip steps, or go back. Every feature should be judged by whether it makes that process less
 painful.
 
+### Feel
+
+Chisel should be a simple, minimal tool that does one thing, creative writing, and is versatile
+within it. What Sublime Text is for code and Linear is for issue tracking, Chisel should be for
+writing: fast, quiet, keyboard-friendly, and polished in the details. The text stays at the centre,
+the interface stays out of the way, and power comes from a few well-made primitives you can combine
+rather than from more panels, settings or modes. When adding something, prefer removing or merging
+over piling on.
+
 ⌘N (or the pencil at top left) opens a blank post ready for typing. Click the post title in the
 toolbar to search and switch between all posts in the vault. Tabs: Core, Outline, Body, Title, Blurb.
 The Title tab edits the body's first-line `# H1`, so post.md stays a complete post. Every tab is always editable: click and type. Claude's
@@ -45,6 +54,7 @@ Two files per persona, editable in Obsidian (or via **Chisel › Persona**):
 - `Writing/<Persona>/_context/audience.md`: who you write for
 
 Both are sent with every request. Text in `<!-- comments -->` is ignored, and an unfilled template counts as empty.
+A line like `Length: 800–1500 words` in either file turns on the length check (see below).
 
 ## Model
 
@@ -64,7 +74,9 @@ Everything Claude produces is an **item**: feedback, an idea, or an edit. You ca
 - **Discuss** it in a thread. Anything Claude offers there that you could accept (options, rewrites, titles) comes back as a diff; **Apply** writes it into the text. Alternatives for the same passage are separate diffs, and applying one dismisses the rest. Applying the last open diff resolves the feedback it came from.
 
 The side panel lists only what's still waiting on you. Resolved items leave it (history keeps them).
-**Clear All** removes every unresolved item on the current tab.
+**Flag** (⚑, ⇧⌘M) marks an item as must-fix before the post is done. Only you rank items; Claude never
+does. Flagged items sit at the top and get a solid red underline in the editor. **Clear All** removes
+every unresolved item on the current tab; **Clear Unflagged** keeps your flags.
 The chat box at the bottom of the panel starts your own discussion about the current tab, or about
 the text selected in the editor. Claude can answer with options and edits there too; **Close** ends it.
 
@@ -79,6 +91,32 @@ apply a proposal; ⌘Z or History reverts one you applied.
 Checks run when you switch tabs, after you apply a change, and after 10 seconds without typing.
 Tabs with proposed changes waiting show a small blue count.
 
+### Getting to done
+
+The hard part of writing is finishing, and it's hard to tell when a post is good enough. The status
+bar shows a row of segments, one per check, and says **Ready to ship** when they all pass. Click it
+for the list:
+
+| Check | Decided by |
+|---|---|
+| Core message is yours | You **pin** the core (pin button on the Core tab). A significant edit unpins it. |
+| Core is worth sharing | Claude, when you pin: non-obvious, specific, earned, valuable to your audience. If not, it asks 1–3 sharpening questions; it never writes a core for you. You can overrule it. |
+| Body and title | Both exist |
+| Body delivers the core | No open ⟳ proposals, and Claude agrees (from “Is it ready?”) |
+| Nothing you flagged | No open flagged items |
+| Sounds like you | Claude compares the body with voice.md and raises passages that don't sound like you. Once you've dealt with them, it passes. Off until voice.md is filled in. |
+| Length | Within the persona's range, if one is set |
+
+Claude's judgments go out of date when the text they judged changes significantly. **Is it ready?**
+(✨ menu, ⇧⌘R) asks Claude, as your editor, for a verdict: it re-checks delivery and voice and names at
+most three things in the way, as ordinary feedback you can flag or dismiss. When the post is ready, it
+says so.
+
+Feedback also points out **out-of-scope** passages: good material that takes the post beyond its
+core message. **Extract into new post** moves the passage word for word into a new draft of the same
+persona (its notes link back) and cuts it from this one; if the cut leaves a rough seam, Claude
+proposes a small edit for you to apply.
+
 Older posts with `title.md`/`nostr.md` are migrated automatically when opened.
 
 Edits made in Obsidian are picked up live. Pending AI edits whose text you've changed are marked stale and can be regenerated.
@@ -89,6 +127,8 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 |---|---|
 | ⌘1–⌘5 | Core / Outline / Body / Title / Blurb |
 | ⇧⌘F, ⇧⌘A, ⇧⌘I, ⇧⌘T, ⇧⌘P | Feedback, Audience feedback, Ideas/Suggest, Suggest titles, Polish |
+| ⇧⌘R | Is it ready? |
+| ⇧⌘M | Flag / unflag the selected item |
 | ⌘I | Toggle items drawer |
 | ⇧⌘E | Open current tab in Obsidian |
 | ⌘N / ⌘O | New / open post |

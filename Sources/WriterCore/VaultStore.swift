@@ -213,6 +213,8 @@ public struct VaultStore: Sendable {
     They value a clear point, concrete examples, and an honest personal voice. They skim,
     so the opening has to earn their attention. Avoid jargon unless it's explained.
 
+    <!-- Optional: a line like "Length: 800–1500 words" turns on Chisel's length check. -->
+
     """
 
     /// Creates voice.md and audience.md from templates if missing.

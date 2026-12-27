@@ -162,6 +162,14 @@ public struct TitleNote: Codable, Hashable, Sendable {
     public var isEmpty: Bool { [good, bad, perceived].allSatisfy { $0?.isEmpty ?? true } }
 }
 
+/// What a feedback item is about, when it's one of the special kinds of feedback.
+public enum ItemTag: String, Codable, Sendable {
+    /// An interesting passage that takes the piece beyond its core message; can be extracted.
+    case scope
+    /// A passage that doesn't sound like the author (judged against voice.md).
+    case voice
+}
+
 /// The single reviewable unit: a feedback point, an idea/option, or an edit hunk.
 public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var id: String
@@ -177,6 +185,11 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var titleNote: TitleNote?
     /// Proposed by the consistency check after another part of the piece changed.
     public var fromSync: Bool?
+    /// The author marked this as something that must be addressed before the post is done.
+    public var flagged: Bool?
+    public var tag: ItemTag?
+    /// For out-of-scope feedback: the exact passage to move into a new post.
+    public var passage: String?
     public var status: ItemStatus
     public var rejectReason: String?
     /// Claude CLI session id of this item's discussion thread.
@@ -217,6 +230,7 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var isActive: Bool { status == .open || status == .todo || status == .stale }
+    public var isFlagged: Bool { flagged == true }
 }
 
 public enum Stage: String, Codable, CaseIterable, Sendable {
@@ -233,6 +247,12 @@ public struct PostMeta: Codable, Hashable, Sendable {
     public var updatedAt: Date
     /// Text of each synced artifact (by raw value) when the piece was last known to be consistent.
     public var syncBaseline: [String: String]?
+    /// The core message as the author pinned it ("this is it"). A significant edit unpins it.
+    public var pinnedCore: String?
+    /// Claude's latest readiness verdicts, by check (see `ReadinessCheck`).
+    public var verdicts: [String: Verdict]?
+    /// The post this one was extracted from (folder name).
+    public var extractedFrom: String?
 
     public init(stage: Stage = .idea, name: String? = nil, persona: String? = nil, createdAt: Date = Date(), updatedAt: Date = Date()) {
         self.stage = stage
@@ -241,6 +261,32 @@ public struct PostMeta: Codable, Hashable, Sendable {
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
+}
+
+/// Claude's judgment on one readiness check, and the text it judged.
+public struct Verdict: Codable, Hashable, Sendable {
+    public var pass: Bool
+    /// One sentence of why.
+    public var reason: String
+    /// For "worth sharing": questions that help the author sharpen the idea.
+    public var questions: [String]?
+    /// The text judged, by artifact raw value (comparable form). A significant change makes it outdated.
+    public var basis: [String: String]
+    /// The author disagreed with a failing verdict and passed it themselves.
+    public var overridden: Bool?
+    public var date: Date
+
+    public init(pass: Bool, reason: String, questions: [String]? = nil, basis: [String: String],
+                overridden: Bool? = nil, date: Date = Date()) {
+        self.pass = pass
+        self.reason = reason
+        self.questions = questions
+        self.basis = basis
+        self.overridden = overridden
+        self.date = date
+    }
+
+    public var passes: Bool { pass || overridden == true }
 }
 
 public struct Revision: Identifiable, Hashable, Sendable {

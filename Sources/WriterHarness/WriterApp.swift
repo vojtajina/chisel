@@ -74,6 +74,13 @@ struct AppCommands: Commands {
             Button("Polish") { model.run(.polish) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Simplify") { model.run(.simplify) }
+            Button("Is It Ready?") { model.checkReadiness() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            Divider()
+            Button("Pin Core Message") { model.doc?.pinCore() }
+                .disabled(model.doc?.isEmpty(.core) ?? true)
+            Button("Flag Selected Item") { model.flagSelected() }
+                .keyboardShortcut("m", modifiers: [.command, .shift])
             Divider()
             Button("Open in Obsidian") { model.openInObsidian() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])

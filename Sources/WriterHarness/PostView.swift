@@ -54,8 +54,10 @@ struct PostView: View {
                                 ? "Simplify Selection" : action.label(for: model.artifact)
                             Button(label) { model.run(action) }
                         }
+                        Divider()
+                        Button("Is It Ready?") { model.checkReadiness() }
                     } label: {
-                        if doc.isBusy(model.artifact) {
+                        if doc.isBusy(model.artifact) || doc.isBusy(key: "ready") {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "sparkles")
@@ -106,13 +108,21 @@ private struct TabButton: View {
         let selected = model.artifact == artifact
         let proposals = doc.proposalCount(artifact)
         let others = doc.activeCount(artifact)
+        let flagged = doc.flaggedCount(artifact)
         Button { model.artifact = artifact } label: {
             Text(artifact.label)
                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? .primary : (doc.isEmpty(artifact) ? .tertiary : .secondary))
                 .overlay(alignment: .topTrailing) {
-                    // Blue: changes to apply or reject. Orange: other things to review.
-                    if proposals > 0 {
+                    // Red: flagged must-fix. Blue: changes to apply or reject. Orange: other things to review.
+                    if flagged > 0 {
+                        Text("\(flagged)")
+                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3.5).padding(.vertical, 0.5)
+                            .background(Color.red, in: Capsule())
+                            .offset(x: 11, y: -5)
+                    } else if proposals > 0 {
                         Text("\(proposals)")
                             .font(.system(size: 8.5, weight: .bold).monospacedDigit())
                             .foregroundStyle(.white)
@@ -133,7 +143,8 @@ private struct TabButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(proposals > 0 ? "\(proposals) proposed change\(proposals == 1 ? "" : "s") to apply or reject"
+        .help(flagged > 0 ? "\(flagged) flagged must-fix item\(flagged == 1 ? "" : "s")" + (others > flagged ? ", \(others - flagged) more to review" : "")
+              : proposals > 0 ? "\(proposals) proposed change\(proposals == 1 ? "" : "s") to apply or reject"
               : others > 0 ? "\(others) item\(others == 1 ? "" : "s") to review" : "")
     }
 }

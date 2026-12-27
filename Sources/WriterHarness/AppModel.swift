@@ -30,6 +30,8 @@ final class AppModel {
     /// Unsent reply text per thread (item id).
     var drafts: [String: String] = [:]
     var notice: String?
+    /// A post the notice offers to open (e.g. one just extracted).
+    var noticePost: URL?
 
     private(set) var git: GitHistory?
     @ObservationIgnored private var watcher: FileWatcher?
@@ -214,6 +216,9 @@ final class AppModel {
         if let doc, relevant.contains(where: { $0.hasPrefix(doc.paths.folder.path) }) {
             doc.reload()
         }
+        if let doc, let store, relevant.contains(where: { $0.hasPrefix(store.contextURL.path) }) {
+            doc.refreshContext()
+        }
         scheduleExternalCommit()
     }
 
@@ -237,6 +242,7 @@ final class AppModel {
             return
         }
         if let doc, doc.paths.folder == PostPaths(folder: folder).folder { return }
+        noticePost = nil
         discardIfPristine()
         let d = PostDocument(paths: PostPaths(folder: folder), store: store, git: git, runner: runner)
         d.onNewItems = { [weak self] a in
@@ -312,6 +318,24 @@ final class AppModel {
         let selection = action == .simplify ? editorSelection : nil
         showItems = true  // results land in the side panel; open it right away
         Task { await doc.run(action, on: a, selection: selection) }
+    }
+
+    /// "Is it ready?": Claude's editor verdict on the whole post.
+    func checkReadiness() {
+        guard let doc else { return }
+        Task { await doc.checkReadiness() }
+    }
+
+    /// Moves an out-of-scope passage into a new post and offers to open it.
+    func extract(_ itemId: String) {
+        guard let doc, let created = doc.extract(itemId) else { return }
+        notice = "Moved the passage into a new post."
+        noticePost = created.folder
+    }
+
+    func flagSelected() {
+        guard let id = selectedItemId, let item = doc?.item(id), item.isActive else { return }
+        doc?.toggleFlag(id)
     }
 
     func select(_ itemId: String?) {

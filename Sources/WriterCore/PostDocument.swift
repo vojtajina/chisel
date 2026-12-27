@@ -29,6 +29,10 @@ public final class PostDocument {
     @ObservationIgnored public var syncIdleDelay: Duration = .seconds(10)
     @ObservationIgnored private var syncTimer: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
+    /// voice.md has real content (the voice check needs it).
+    public private(set) var voiceDescribed = false
+    /// The persona's target length, if its context files set one.
+    public private(set) var lengthRange: LengthRange?
 
     public init(paths: PostPaths, store: VaultStore, git: GitHistory?, runner: ClaudeRunner) {
         self.paths = paths
@@ -97,12 +101,22 @@ public final class PostDocument {
         if n != notes { notes = n }
         if let m = VaultStore.readJSON(PostMeta.self, from: paths.meta), m != meta { meta = m }
         if let loaded = VaultStore.readJSON([Item].self, from: paths.items), loaded != items { items = loaded }
+        refreshContext()
         for id in threads.keys {
             let parsed = ThreadTranscript.parse(VaultStore.read(paths.thread(id)))
             if parsed.count >= threads[id, default: []].count, parsed != threads[id] { threads[id] = parsed }
         }
         revalidateEdits()
         autoNameIfReady()
+    }
+
+    /// Re-reads what readiness needs from the persona's voice and audience files.
+    public func refreshContext() {
+        let voice = store.voiceText()
+        let described = !voice.isEmpty
+        if described != voiceDescribed { voiceDescribed = described }
+        let range = LengthRange.parse(voice) ?? LengthRange.parse(store.audienceText())
+        if range != lengthRange { lengthRange = range }
     }
 
     /// Marks edits stale when the author changed the text under them (and un-stales them if it's back).
@@ -157,6 +171,8 @@ public final class PostDocument {
 
     /// Proposed changes (diffs) on an artifact waiting to be applied or rejected.
     public func proposalCount(_ a: Artifact) -> Int { decorations(a).filter { $0.kind == .edit }.count }
+
+    public func flaggedCount(_ a: Artifact) -> Int { topLevelItems(a).filter { $0.isActive && $0.isFlagged }.count }
 
     public func isBusy(_ a: Artifact) -> Bool {
         AIAction.allCases.contains { busy.contains("\($0.rawValue).\(a.rawValue)") }
@@ -273,8 +289,9 @@ public final class PostDocument {
 
     /// Removes every unresolved item on an artifact, with its thread and the options proposed in it.
     /// Resolved items stay, so Claude still knows what was rejected or done. History keeps the rest.
-    public func clearItems(_ a: Artifact) {
-        let cleared = Set(topLevelItems(a).filter(\.isActive).map(\.id))
+    /// `keepFlagged`: leave the items the author marked must-fix.
+    public func clearItems(_ a: Artifact, keepFlagged: Bool = false) {
+        let cleared = Set(topLevelItems(a).filter { $0.isActive && !(keepFlagged && $0.isFlagged) }.map(\.id))
         // Also leftovers proposed in the thread of an item that's already resolved.
         let leftovers = Set(items.filter { i in
             i.artifact == a && i.isActive && i.parentId.map { item($0)?.isActive != true } == true
@@ -291,6 +308,11 @@ public final class PostDocument {
         }
         items.removeAll { cleared.contains($0.id) || leftovers.contains($0.id) || $0.parentId.map(cleared.contains) == true }
         save(message: "items: clear \(a.rawValue) (\(cleared.count))", extra: removedThreads)
+    }
+
+    /// Marks or unmarks an item as must-fix before the post is done. Only the author ranks items.
+    public func toggleFlag(_ id: String) {
+        update(id, message: "items: flag") { $0.flagged = $0.isFlagged ? nil : true }
     }
 
     private func update(_ id: String, message: String, _ change: (inout Item) -> Void) {
@@ -417,6 +439,17 @@ public final class PostDocument {
                 item.anchor = nil
                 if !DiffEngine.canApply(before: before, to: text(artifact)) { item.status = .stale }
             }
+            if p.kind == .feedback, let tag = p.tag {
+                item.tag = tag
+                if tag == .scope {
+                    // The passage must be cut cleanly from the body; it's also what gets highlighted.
+                    let passage = p.passage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !passage.isEmpty, DiffEngine.canApply(before: passage, to: text(.post)) {
+                        item.passage = passage
+                        item.anchor = passage
+                    }
+                }
+            }
             if let a = item.anchor, !text(artifact).contains(a) { item.anchor = nil }
             return item
         }
@@ -517,6 +550,166 @@ public final class PostDocument {
             for c in changes { meta.syncBaseline?[c.artifact.rawValue] = c.before }
             lastError = error.localizedDescription
         }
+    }
+
+    // MARK: Readiness
+
+    public var readiness: [CheckResult] {
+        Readiness.evaluate(ReadinessInput(texts: texts, meta: meta, items: items,
+                                          voiceDescribed: voiceDescribed, length: lengthRange))
+    }
+
+    public var isCorePinned: Bool { Readiness.isCorePinned(meta, core: text(.core)) }
+
+    /// Claude's last overall verdict ("ship" passes), if the post hasn't changed much since.
+    public var editorVerdict: Verdict? {
+        meta.verdicts?[Self.editorKey].flatMap { Readiness.isCurrent($0, texts) ? $0 : nil }
+    }
+    static let editorKey = "editor"
+
+    /// The author says the core says what they mean. Checks whether it's worth sharing, unless the
+    /// current text was already judged.
+    public func pinCore() {
+        guard !isEmpty(.core) else { return }
+        meta.pinnedCore = Sync.comparable(.core, text(.core))
+        save(message: "core: pin")
+        if meta.verdicts?[ReadinessCheck.worthSharing.rawValue].map({ Readiness.isCurrent($0, texts) }) != true {
+            Task { await checkWorth() }
+        }
+    }
+
+    public func unpinCore() {
+        meta.pinnedCore = nil
+        save(message: "core: unpin")
+    }
+
+    /// The author disagrees with a failing verdict.
+    public func override(_ check: ReadinessCheck) {
+        guard meta.verdicts?[check.rawValue] != nil else { return }
+        meta.verdicts?[check.rawValue]?.overridden = true
+        save(message: "readiness: override \(check.rawValue)")
+    }
+
+    private func setVerdict(_ key: String, _ v: Verdict) {
+        meta.verdicts = meta.verdicts ?? [:]
+        meta.verdicts?[key] = v
+    }
+
+    /// Asks Claude whether the pinned core message is worth a post.
+    public func checkWorth() async {
+        guard isCorePinned, !busy.contains("worth") else { return }
+        busy.insert("worth")
+        defer { busy.remove("worth") }
+        let ctx = context()
+        do {
+            let (_, r) = try await runner.run(WorthResponse.self, prompt: Prompts.worthPrompt(ctx),
+                                              system: Prompts.system(ctx), schema: Prompts.worthSchema)
+            let questions = (r.questions ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            setVerdict(ReadinessCheck.worthSharing.rawValue,
+                       Verdict(pass: r.pass, reason: r.reason, questions: r.pass ? nil : Array(questions.prefix(3)),
+                               basis: Readiness.basis([.core], texts)))
+            save(message: "readiness: worth sharing \(r.pass ? "yes" : "not yet")")
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    /// "Is it ready?": Claude's editor verdict, plus the delivers and voice checks, and at most a few
+    /// blockers as ordinary feedback (the author decides whether to flag them).
+    public func checkReadiness() async {
+        guard !busy.contains("ready") else { return }
+        busy.insert("ready")
+        defer { busy.remove("ready") }
+        lastError = nil
+        if isCorePinned, meta.verdicts?[ReadinessCheck.worthSharing.rawValue].map({ Readiness.isCurrent($0, texts) }) != true {
+            await checkWorth()
+        }
+        let ctx = context()
+        do {
+            let (_, r) = try await runner.run(ReadyResponse.self,
+                                              prompt: Prompts.readyPrompt(ctx, checkVoice: voiceDescribed),
+                                              system: Prompts.system(ctx), schema: Prompts.readySchema)
+            let basis = Readiness.basis([.core, .post], texts)
+            setVerdict(ReadinessCheck.delivers.rawValue, Verdict(pass: r.delivers.pass, reason: r.delivers.reason, basis: basis))
+            if voiceDescribed {
+                setVerdict(ReadinessCheck.voice.rawValue,
+                           Verdict(pass: r.voice.pass, reason: r.voice.reason, basis: Readiness.basis([.post], texts)))
+            }
+            setVerdict(Self.editorKey, Verdict(pass: r.verdict == "ship", reason: r.summary, basis: basis))
+            let proposed = r.items.filter { $0.kind == .feedback && ($0.tag != .voice || voiceDescribed) }
+            let new = makeItems(proposed, defaultArtifact: .post, parentId: nil)
+            items.append(contentsOf: new)
+            save(message: "readiness: \(r.verdict) (\(new.count) items)")
+            for a in Set(new.map(\.artifact)) { onNewItems?(a) }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    // MARK: Extract
+
+    /// Moves an out-of-scope passage into a new post of the same persona (word for word) and cuts it
+    /// from this body. Returns the new post. Claude may then propose a small edit to smooth the seam.
+    @discardableResult
+    public func extract(_ id: String) -> PostPaths? {
+        guard let idx = items.firstIndex(where: { $0.id == id }), let passage = items[idx].passage else { return nil }
+        let body = text(.post)
+        guard DiffEngine.canApply(before: passage, to: body), let updated = Self.cut(passage, from: body) else {
+            lastError = "The passage changed since this was suggested, so it can't be cut cleanly."
+            return nil
+        }
+        let created: PostPaths
+        do {
+            created = try store.createPost()
+            try VaultStore.write(passage + "\n", to: created.url(.post))
+            var m = VaultStore.readJSON(PostMeta.self, from: created.meta) ?? PostMeta()
+            m.extractedFrom = paths.name
+            try VaultStore.writeJSON(m, to: created.meta)
+            let link = String(store.relativePath(paths.url(.post)).dropLast(3))  // Obsidian links drop ".md"
+            try VaultStore.write("Extracted from [[\(link)|\(displayTitle)]]\n", to: created.notes)
+            try writeText(updated, to: .post)
+        } catch {
+            lastError = "Couldn't extract: \(error.localizedDescription)"
+            return nil
+        }
+        items[idx].status = .done
+        items[idx].resolvedAt = Date()
+        revalidateEdits()
+        let newFiles = [created.url(.post), created.meta, created.items, created.notes]
+        save(message: "post: extract \(Self.short(passage)) into \(created.name)", artifacts: [.post], extra: newFiles)
+        Task { await smoothSeam(after: passage) }
+        return created
+    }
+
+    /// Removes `passage` (which occurs once) and tidies the whitespace where it was.
+    nonisolated static func cut(_ passage: String, from body: String) -> String? {
+        guard let r = body.range(of: passage) else { return nil }
+        var left = String(body[..<r.lowerBound])
+        var right = String(body[r.upperBound...])
+        while let c = left.last, c == " " || c == "\t" { left.removeLast() }
+        while let c = right.first, c == " " || c == "\t" { right.removeFirst() }
+        var newlines = 0
+        while left.last == "\n" { left.removeLast(); newlines += 1 }
+        while right.first == "\n" { right.removeFirst(); newlines += 1 }
+        if left.isEmpty { return right }
+        if right.isEmpty { return left + "\n" }
+        let joint = newlines == 0 ? " " : (newlines == 1 ? "\n" : "\n\n")
+        return left + joint + right
+    }
+
+    private func smoothSeam(after removed: String) async {
+        busy.insert("seam")
+        defer { busy.remove("seam") }
+        let ctx = context()
+        guard let (_, r) = try? await runner.run(ItemsResponse.self,
+                                                 prompt: Prompts.seamPrompt(post: text(.post), removed: removed, ctx),
+                                                 system: Prompts.system(ctx), schema: Prompts.seamSchema) else { return }
+        let edits = r.items.filter { $0.kind == .edit && ($0.artifact ?? .post) == .post && !($0.before ?? "").isEmpty }
+        let new = makeItems(Array(edits.prefix(1)), defaultArtifact: .post, parentId: nil).filter { $0.status == .open }
+        guard !new.isEmpty else { return }
+        items.append(contentsOf: new)
+        save(message: "post: smooth the seam after extracting")
+        onNewItems?(.post)
     }
 
     // MARK: Threads

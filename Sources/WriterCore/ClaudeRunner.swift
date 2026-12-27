@@ -14,8 +14,13 @@ public struct ProposedItem: Codable, Hashable, Sendable {
     public var before: String?
     public var after: String?
     public var note: TitleNote?
+    public var tag: ItemTag?
+    public var passage: String?
 
-    public init(kind: ItemKind, artifact: Artifact? = nil, text: String, anchor: String? = nil, before: String? = nil, after: String? = nil) {
+    public init(kind: ItemKind, artifact: Artifact? = nil, text: String, anchor: String? = nil, before: String? = nil,
+                after: String? = nil, tag: ItemTag? = nil, passage: String? = nil) {
+        self.tag = tag
+        self.passage = passage
         self.kind = kind
         self.artifact = artifact
         self.text = text
@@ -26,6 +31,24 @@ public struct ProposedItem: Codable, Hashable, Sendable {
 }
 
 public struct ItemsResponse: Codable, Sendable {
+    public var items: [ProposedItem]
+}
+
+public struct WorthResponse: Codable, Sendable {
+    public var pass: Bool
+    public var reason: String
+    public var questions: [String]?
+}
+
+public struct ReadyResponse: Codable, Sendable {
+    public struct Judgment: Codable, Sendable {
+        public var pass: Bool
+        public var reason: String
+    }
+    public var verdict: String
+    public var summary: String
+    public var delivers: Judgment
+    public var voice: Judgment
     public var items: [ProposedItem]
 }
 

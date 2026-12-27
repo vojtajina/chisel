@@ -282,6 +282,77 @@ struct FakeClaude {
         #expect(fake.argsLog.components(separatedBy: "--output-format").count - 1 == 1, "debounced into one check")
     }
 
+    @Test func pinningCoreChecksWorthAndAuthorCanOverride() async throws {
+        let doc = try makeDoc(post: "# Walk\n\nWalking is good.\n")
+        doc.setText("Walking is good for you.", for: .core)
+        fake.respond(#"{"pass":false,"reason":"A truism for this audience.","questions":["What did you find that others miss?"]}"#)
+        doc.pinCore()
+        for _ in 0..<100 where doc.meta.verdicts?["worthSharing"] == nil { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(fake.lastPrompt.contains("<core_message>\nWalking is good for you.\n</core_message>"))
+        let worth = try #require(doc.readiness.first { $0.check == .worthSharing })
+        #expect(worth.state == .fail && worth.questions == ["What did you find that others miss?"])
+        doc.override(.worthSharing)
+        #expect(doc.readiness.first { $0.check == .worthSharing }?.state == .pass)
+        // A significant edit unpins.
+        doc.setText("Ideas come from reading after the walk, not from the walk.", for: .core)
+        #expect(!doc.isCorePinned)
+    }
+
+    @Test func readyCheckStoresVerdictsAndOnlyAddsFeedback() async throws {
+        try VaultStore.write("# My voice\n\nPlain and dry. No hype.\n", to: store.voiceURL)
+        let doc = try makeDoc(post: "# Read after you walk\n\nWalking gives me nothing. Reading afterwards does. Leverage synergies.\n")
+        #expect(doc.voiceDescribed)
+        doc.setText("Ideas come from reading after the walk.", for: .core)
+        fake.respond(#"{"verdict":"not yet","summary":"Close. One phrase isn't you.","delivers":{"pass":true,"reason":"It does."},"voice":{"pass":false,"reason":"One corporate phrase."},"items":[{"kind":"feedback","tag":"voice","text":"Corporate","anchor":"Leverage synergies."},{"kind":"edit","text":"no","before":"nothing","after":"little"}]}"#)
+        await doc.checkReadiness()
+        #expect(fake.lastPrompt.contains("does the body sound like the author"))
+        #expect(doc.items.count == 1 && doc.items[0].tag == .voice && doc.items[0].anchor == "Leverage synergies.")
+        #expect(doc.editorVerdict?.pass == false)
+        var r = doc.readiness
+        #expect(r.first { $0.check == .delivers }?.state == .pass)
+        #expect(r.first { $0.check == .voice }?.state == .fail)
+        // The author decides: dismissing the passage settles the voice check.
+        doc.reject(doc.items[0].id, reason: "that's irony")
+        r = doc.readiness
+        #expect(r.first { $0.check == .voice }?.state == .pass)
+    }
+
+    @Test func flagsAreTheAuthorsAndClearCanKeepThem() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        fake.respond(#"{"items":[{"kind":"feedback","text":"A"},{"kind":"feedback","text":"B"}]}"#)
+        await doc.run(.feedback, on: .post)
+        #expect(doc.items.allSatisfy { !$0.isFlagged }, "Claude never ranks")
+        doc.toggleFlag(doc.items[0].id)
+        #expect(doc.flaggedCount(.post) == 1)
+        #expect(doc.readiness.first { $0.check == .flagged }?.state == .fail)
+        doc.clearItems(.post, keepFlagged: true)
+        #expect(doc.items.count == 1 && doc.items[0].text == "A")
+        doc.markDone(doc.items[0].id)
+        #expect(doc.readiness.first { $0.check == .flagged }?.state == .pass)
+    }
+
+    @Test func extractMovesPassageIntoNewPost() async throws {
+        let body = "# Walk\n\nWalking clears my head.\n\nAlso, note-taking apps are all broken, and here's why.\n\nSo I walk daily.\n"
+        let doc = try makeDoc(post: body)
+        fake.respond(#"{"items":[{"kind":"feedback","tag":"scope","text":"Interesting, but a second topic.","passage":"Also, note-taking apps are all broken, and here's why."},{"kind":"feedback","tag":"scope","text":"Bad passage","passage":"not in the text"}]}"#)
+        await doc.run(.feedback, on: .post)
+        #expect(fake.lastPrompt.contains("tagged \"scope\""))
+        let scope = try #require(doc.items.first { $0.passage != nil })
+        #expect(scope.anchor == scope.passage, "highlighted in the editor")
+        #expect(doc.items.first { $0.text == "Bad passage" }?.passage == nil, "can't be cut, so no extract")
+
+        fake.respond(#"{"items":[{"kind":"edit","artifact":"post","text":"Smooth","before":"So I walk daily.","after":"That's why I walk daily."}]}"#)
+        let created = try #require(doc.extract(scope.id))
+        #expect(doc.text(.post) == "# Walk\n\nWalking clears my head.\n\nSo I walk daily.\n")
+        #expect(VaultStore.read(created.url(.post)) == "Also, note-taking apps are all broken, and here's why.\n")
+        #expect(VaultStore.read(created.notes).contains("|Walk]]"))
+        #expect(VaultStore.readJSON(PostMeta.self, from: created.meta)?.extractedFrom == doc.paths.name)
+        #expect(doc.item(scope.id)?.status == .done)
+        for _ in 0..<100 where doc.proposalCount(.post) == 0 { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(doc.proposalCount(.post) == 1, "seam fix is only proposed")
+        #expect(doc.text(.post).contains("So I walk daily."))
+    }
+
     @Test func applyingOneOfSeveralThreadEditsKeepsTheRest() async throws {
         let doc = try makeDoc(post: "Walking is good. I walk every day.")
         fake.respond(#"{"items":[{"kind":"feedback","text":"Tighten"}]}"#)
@@ -502,5 +573,58 @@ struct LiveClaudeTests {
         await doc.run(.ideas, on: .blurb)
         for b in doc.topLevelItems(.blurb) { print("BLURB:", b.text) }
         #expect(!doc.topLevelItems(.blurb).isEmpty)
+    }
+
+    @Test func realReadinessScopeAndExtract() async throws {
+        let store = VaultStore(root: tempDir())
+        try VaultStore.write("# My voice\n\nPlain, direct, a bit dry. Short sentences, first person. No hype, no corporate jargon.\n", to: store.voiceURL)
+        let paths = try store.createPost(name: "Live ready")
+        try VaultStore.write("""
+        # Read after you walk
+
+        For years I thought my morning walk was where ideas came from. It isn't. I tracked it for a month: \
+        almost nothing I noted on a walk survived the day. What did survive came from the twenty minutes \
+        of reading I do right after I get home. The walk empties my head; the reading fills it.
+
+        Speaking of tracking, most habit-tracking apps are badly designed. They reward streaks instead of \
+        outcomes, they nag, and their charts are useless. I've tried eleven of them and I could write a \
+        whole essay on what's wrong with each one.
+
+        In today's fast-paced world, it's crucial to leverage every opportunity to unlock your potential.
+
+        So keep walking. But put a book by the door.
+        """, to: paths.url(.post))
+        let doc = PostDocument(paths: paths, store: store, git: nil,
+                               runner: ClaudeRunner(claudePath: ClaudeRunner.locateClaude()))
+        doc.setText("Walks don't give me ideas; the reading I do right after does.", for: .core)
+
+        doc.pinCore()
+        for _ in 0..<600 where doc.meta.verdicts?["worthSharing"] == nil { try await Task.sleep(for: .milliseconds(100)) }
+        let worth = try #require(doc.meta.verdicts?["worthSharing"])
+        print("WORTH:", worth.pass, "|", worth.reason, "|", worth.questions ?? [])
+
+        await doc.checkReadiness()
+        #expect(doc.lastError == nil)
+        print("EDITOR:", doc.editorVerdict?.pass ?? false, "|", doc.editorVerdict?.reason ?? "")
+        for r in doc.readiness { print("CHECK:", r.check.rawValue, r.state, "|", r.detail) }
+        for i in doc.items { print("READY ITEM:", i.tag?.rawValue ?? "-", "|", i.text, "|", i.passage ?? i.anchor ?? "") }
+        #expect(doc.items.contains { $0.tag == .voice }, "the corporate sentence should be flagged")
+        #expect(doc.items.filter { $0.tag == nil }.count <= 3)
+
+        // Scope: the habit-app paragraph is a detour.
+        var scope = doc.items.first { $0.tag == .scope && $0.passage != nil }
+        if scope == nil {
+            await doc.run(.feedback, on: .post)
+            for i in doc.items where i.tag == .scope { print("SCOPE:", i.text, "|", i.passage ?? "(no passage)") }
+            scope = doc.items.first { $0.tag == .scope && $0.passage != nil }
+        }
+        let s = try #require(scope)
+        let created = try #require(doc.extract(s.id))
+        print("NEW POST:", VaultStore.read(created.url(.post)))
+        print("BODY NOW:", doc.text(.post))
+        #expect(!doc.text(.post).contains(s.passage!))
+        try await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<600 where doc.isBusy(key: "seam") { try await Task.sleep(for: .milliseconds(100)) }
+        for e in doc.items where e.kind == .edit { print("SEAM:", e.text, "|", e.before ?? "", "→", e.after ?? "") }
     }
 }

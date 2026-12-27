@@ -75,9 +75,17 @@ struct NoticeView: View {
                 Text(message)
                     .font(.callout)
                     .lineLimit(3)
+                if model.doc?.lastError == nil, let post = model.noticePost {
+                    Button("Open") {
+                        model.notice = nil
+                        model.open(post)
+                    }
+                    .buttonStyle(.borderless)
+                }
                 Button {
                     model.doc?.lastError = nil
                     model.notice = nil
+                    model.noticePost = nil
                 } label: {
                     Image(systemName: "xmark").font(.caption.weight(.semibold))
                 }

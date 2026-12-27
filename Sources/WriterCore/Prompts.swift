@@ -56,7 +56,8 @@ public enum Prompts {
     "text":{"type":"string"},"anchor":{"type":"string"},\
     "before":{"type":"string"},"after":{"type":"string"},\
     "note":{"type":"object","properties":{"good":{"type":"string"},"bad":{"type":"string"},\
-    "perceived":{"type":"string"}}}},\
+    "perceived":{"type":"string"}}},\
+    "tag":{"type":"string","enum":["scope","voice"]},"passage":{"type":"string"}},\
     "required":["kind","text"]}
     """
 
@@ -121,6 +122,14 @@ public enum Prompts {
         occurs exactly once (as short as possible while unique, never spanning paragraphs); "after" is \
         its replacement; "text" is a one-line rationale. For an empty artifact use before = "".
         Set "artifact" to the artifact the item targets.
+        Two special kinds of feedback carry a "tag" (only when a task asks for them):
+        - "scope": a passage of the body that is interesting but takes the piece beyond its core \
+        message (a second argument, a detour that deserves its own post). Say why it's worth keeping \
+        and why it widens this piece. "passage" is the exact text to move out: whole sentences or \
+        paragraphs, copied character-for-character from the body, occurring exactly once.
+        - "voice": a passage that doesn't sound like the author as described above (generic, \
+        corporate, hype, or AI-sounding phrasing included). "anchor" quotes it.
+        Never use these tags for anything else.
         Never repeat or rephrase items the author already rejected, and respect their reasons.
         """
     }
@@ -172,6 +181,7 @@ public enum Prompts {
             here worth posting for this audience, and what is the core message as you read it (or the \
             strongest candidate if it's not clear yet)? Then the most important points about the argument, \
             structure, clarity, title (if there is one), opening, and audience fit. 3–8 feedback items targeting "post"; no edits.
+            \(scopeRule)
             """
         case (.feedback, _):
             return """
@@ -187,7 +197,7 @@ public enum Prompts {
             what they'd misread, find unclear, already know, or push back on, what resonates, and whether \
             they'd share or reply. Phrase points from the reader's side ("A reader here would…"). \
             2–6 feedback items targeting "\(artifact.rawValue)", anchored to the text they react to where \
-            possible; no edits.
+            possible; no edits.\(artifact == .post ? "\n" + scopeRule : "")
             """
         case (.ideas, .post):
             return """
@@ -239,6 +249,14 @@ public enum Prompts {
         }
     }
 
+    /// Asks feedback to point out real detours from the core message.
+    static let scopeRule = """
+    If a passage is a real detour from the core message (interesting, but it widens the piece into a \
+    second topic), add a feedback item tagged "scope" with its "passage". Use this rarely: only for \
+    detours a reader would notice, never for a sentence of colour. Judge scope by the core message if \
+    written, otherwise by the body's main thread.
+    """
+
     public static func actionPrompt(_ action: AIAction, _ artifact: Artifact, _ ctx: PostContext,
                                     selection: String? = nil) -> String {
         context(ctx) + "\n<task>\n" + task(action, artifact, selection: selection) + "\n</task>"
@@ -277,6 +295,90 @@ public enum Prompts {
         </task>
         """
         return s
+    }
+
+    // MARK: Readiness
+
+    public static let worthSchema = """
+    {"type":"object","properties":{"pass":{"type":"boolean"},"reason":{"type":"string"},\
+    "questions":{"type":"array","items":{"type":"string"}}},"required":["pass","reason","questions"]}
+    """
+
+    /// Is the pinned core message worth a post for this audience?
+    public static func worthPrompt(_ ctx: PostContext) -> String {
+        let core = ctx.texts[.core, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        return """
+        <core_message>
+        \(core)
+        </core_message>
+
+        <task>
+        The author pinned this as the core message of a post. Judge whether it's worth sharing with the \
+        audience described above. It passes if it is:
+        - non-obvious: not a truism this audience already agrees with;
+        - specific: a claim someone could disagree with, not a topic;
+        - earned: it carries the author's own angle, experience or evidence;
+        - valuable: a reader would come away thinking, doing or feeling something new.
+        A simple idea told from real experience can pass; be fair, not harsh. "reason" is one sentence. \
+        If it doesn't pass, "questions" has 1–3 short sharpening questions that push the author to dig \
+        into their own idea (e.g. "What did you find that others miss?"). Never propose a different \
+        core message or write one for them. If it passes, "questions" is empty.
+        </task>
+        """
+    }
+
+    public static let readySchema = """
+    {"type":"object","properties":{\
+    "verdict":{"type":"string","enum":["ship","not yet"]},"summary":{"type":"string"},\
+    "delivers":{"type":"object","properties":{"pass":{"type":"boolean"},"reason":{"type":"string"}},"required":["pass","reason"]},\
+    "voice":{"type":"object","properties":{"pass":{"type":"boolean"},"reason":{"type":"string"}},"required":["pass","reason"]},\
+    "items":{"type":"array","items":\(itemSchema)}},\
+    "required":["verdict","summary","delivers","voice","items"]}
+    """
+
+    /// The editor's verdict: is the post ready to ship?
+    public static func readyPrompt(_ ctx: PostContext, checkVoice: Bool) -> String {
+        context(ctx) + """
+
+        <task>
+        Act as the author's editor deciding whether this post is ready to ship. The goal is a finished, \
+        authentic post, not a perfect one: a post that says its one thing clearly, in the author's \
+        voice, is ready even if it could be polished forever.
+
+        - "delivers": does the body deliver the core message (or, if the core is empty, a clear single \
+        point)? One-sentence "reason".
+        - "voice": \(checkVoice ? "does the body sound like the author as described in their voice notes? One-sentence \"reason\". For each passage that doesn't, add a feedback item tagged \"voice\" targeting \"post\", anchored to it." : "voice isn't described; set pass true and reason \"(not described)\".")
+        - "verdict": "ship" or "not yet"; "summary": one or two plain sentences to the author. If it's \
+        ready, say so plainly and tell them to ship it.
+        - "items": if not ready, at most 3 feedback items naming what stands in the way (anchored where \
+        possible), most important first. Add a "scope" item for any real detour from the core message, \
+        with its "passage". Don't raise minor polish, and don't repeat open or rejected items. No edits.
+        </task>
+        """
+    }
+
+    public static let seamSchema = itemsSchema
+
+    /// After a passage was cut, asks for at most one small edit if the text around the cut no longer flows.
+    public static func seamPrompt(post: String, removed: String, _ ctx: PostContext) -> String {
+        """
+        <body>
+        \(post)
+        </body>
+
+        <removed_passage>
+        \(removed)
+        </removed_passage>
+
+        <task>
+        The author just moved the passage above out of this body into a separate post. Check whether \
+        the text around where it was still reads smoothly (a dangling reference, a missing transition). \
+        If it does, return no items. If not, return one small edit item targeting "post" that fixes \
+        the seam: "before" an exact, unique substring of the body near the cut, "after" its \
+        replacement, "text" a one-line reason. Change as few words as possible and keep the author's \
+        wording. Never reintroduce the removed content.
+        </task>
+        """
     }
 
     // MARK: Threads

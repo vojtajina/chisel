@@ -319,7 +319,13 @@ enum Styler {
             guard let range = range(of: item, in: storage.string) else { continue }
             let selected = item.id == selectedId
             var attrs: [NSAttributedString.Key: Any] = [.writerItem: item.id]
-            if item.kind == .edit {
+            if item.isFlagged {
+                // Must-fix: a solid red underline, whatever the kind.
+                attrs[.underlineStyle] = NSUnderlineStyle.thick.rawValue
+                attrs[.underlineColor] = NSColor.systemRed
+                attrs[.backgroundColor] = NSColor.systemRed.withAlphaComponent(selected ? 0.24 : 0.12)
+                attrs[.toolTip] = item.kind == .edit ? "Must fix. Suggested: \(item.after ?? "")\n\(item.text)" : "Must fix: \(item.text)"
+            } else if item.kind == .edit {
                 attrs[.backgroundColor] = NSColor.systemRed.withAlphaComponent(selected ? 0.22 : 0.1)
                 attrs[.toolTip] = "Suggested: \(item.after ?? "")\n\(item.text)"
             } else {
