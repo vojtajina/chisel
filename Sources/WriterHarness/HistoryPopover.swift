@@ -26,7 +26,7 @@ struct HistoryPopover: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(rev.date.formatted(date: .abbreviated, time: .shortened))
                             Text(rev.message)
-                                .font(.caption)
+                                .font(Theme.small)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -39,12 +39,12 @@ struct HistoryPopover: View {
                     VStack(alignment: .leading, spacing: 0) {
                         if let rev = revisions.first(where: { $0.hash == selection }) {
                             Text("Changes since this version")
-                                .font(.caption)
+                                .font(Theme.small)
                                 .foregroundStyle(.secondary)
                                 .padding([.horizontal, .top], 14)
                             ScrollView {
                                 diffText
-                                    .font(.system(size: 13, design: .serif))
+                                    .font(Theme.font)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(14)

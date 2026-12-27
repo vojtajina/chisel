@@ -16,6 +16,8 @@ struct WriterTextView: NSViewRepresentable {
     let onSelectItem: (String) -> Void
     /// Reports the selected text (nil when the selection is empty).
     var onSelectionChange: (String?) -> Void = { _ in }
+    /// An edit to show inline as a diff while it's hovered in the side panel. Display only: nothing is saved.
+    var preview: Item?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -66,6 +68,7 @@ struct WriterTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let c = context.coordinator
         c.parent = self
+        c.updatePreview()
         c.adoptDiskTextIfNeeded()
         c.restyle()
         c.revealSelectionIfNeeded()
@@ -86,6 +89,9 @@ struct WriterTextView: NSViewRepresentable {
         var saved = ""
         private var pendingSave: Task<Void, Never>?
         private var lastReveal: Int?
+        /// The edit shown as a diff right now, and what to put back afterwards.
+        private var previewing: String?
+        private var beforePreview: (selection: [NSValue], scroll: NSPoint)?
 
         init(_ parent: WriterTextView) { self.parent = parent }
 
@@ -102,7 +108,7 @@ struct WriterTextView: NSViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ notification: Notification) {
-            guard let tv = textView else { return }
+            guard previewing == nil, let tv = textView else { return }
             let range = tv.selectedRange()
             let text = (tv.string as NSString).substring(with: range)
             // An AI action on the selection needs the text it quotes to be saved.
@@ -116,6 +122,7 @@ struct WriterTextView: NSViewRepresentable {
         }
 
         func flush() {
+            guard previewing == nil else { return }  // never save a preview
             pendingSave?.cancel()
             if let text = textView?.string, text != saved { save(text) }
         }
@@ -149,10 +156,77 @@ struct WriterTextView: NSViewRepresentable {
         }
 
         func restyle() {
-            guard let tv = textView, let storage = tv.textStorage else { return }
+            guard previewing == nil, let tv = textView, let storage = tv.textStorage else { return }
             Styler.apply(to: storage, artifact: parent.artifact, decorations: parent.decorations,
                          selectedId: parent.selectedId)
             tv.typingAttributes = Styler.base
+        }
+
+        // MARK: Preview
+
+        func updatePreview() {
+            let want = parent.preview
+            guard want?.id != previewing else { return }
+            if previewing != nil { endPreview() }
+            if let want { beginPreview(want) }
+        }
+
+        /// Shows the edit in place: removed words struck through in red, added words in green.
+        private func beginPreview(_ item: Item) {
+            flush()
+            guard let tv = textView, let storage = tv.textStorage, let clip = tv.enclosingScrollView?.contentView,
+                  tv.string == saved else { return }
+            let before = item.before ?? "", after = item.after ?? ""
+            guard DiffEngine.canApply(before: before, to: tv.string) else { return }
+            let range = before.isEmpty ? NSRange(location: 0, length: 0) : (tv.string as NSString).range(of: before)
+
+            beforePreview = (tv.selectedRanges, clip.bounds.origin)
+            previewing = item.id
+            tv.isEditable = false
+
+            // The plain styled text, without the other suggestions' highlights.
+            Styler.apply(to: storage, artifact: parent.artifact, decorations: [], selectedId: nil)
+            let attrs = storage.length > 0
+                ? storage.attributes(at: min(range.location, storage.length - 1), effectiveRange: nil) : Styler.base
+            let diff = NSMutableAttributedString()
+            for op in DiffEngine.wordDiff(before, after) {
+                var a = attrs
+                switch op {
+                case .same: break
+                case .removed:
+                    a[.foregroundColor] = NSColor.systemRed
+                    a[.backgroundColor] = NSColor.systemRed.withAlphaComponent(0.12)
+                    a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    a[.strikethroughColor] = NSColor.systemRed.withAlphaComponent(0.7)
+                case .added:
+                    a[.foregroundColor] = NSColor.systemGreen.blended(withFraction: 0.35, of: .labelColor) ?? .systemGreen
+                    a[.backgroundColor] = NSColor.systemGreen.withAlphaComponent(0.16)
+                }
+                diff.append(NSAttributedString(string: op.text, attributes: a))
+            }
+            // Not through shouldChangeText: no undo entry, no textDidChange, nothing saved.
+            storage.replaceCharacters(in: range, with: diff)
+            tv.setSelectedRange(NSRange(location: range.location, length: 0))
+            tv.scrollRangeToVisible(NSRange(location: range.location, length: diff.length))
+        }
+
+        /// Puts the real text back. If the edit was applied meanwhile, adoptDiskTextIfNeeded then brings
+        /// it in as a normal change (so ⌘Z undoes it).
+        private func endPreview() {
+            guard let tv = textView, let storage = tv.textStorage else { previewing = nil; return }
+            storage.setAttributedString(NSAttributedString(string: saved, attributes: Styler.base))
+            previewing = nil
+            tv.isEditable = true
+            if let b = beforePreview {
+                let length = storage.length
+                tv.selectedRanges = b.selection.filter { NSMaxRange($0.rangeValue) <= length }.ifEmpty([NSValue(range: NSRange(location: length, length: 0))])
+                if let clip = tv.enclosingScrollView?.contentView {
+                    clip.setBoundsOrigin(b.scroll)
+                    tv.enclosingScrollView?.reflectScrolledClipView(clip)
+                }
+            }
+            beforePreview = nil
+            restyle()
         }
 
         /// Clicking an item in the side panel centers its text in the editor and flashes it.
@@ -189,6 +263,10 @@ struct WriterTextView: NSViewRepresentable {
             }
         }
     }
+}
+
+private extension Array {
+    func ifEmpty(_ fallback: Self) -> Self { isEmpty ? fallback : self }
 }
 
 // MARK: - Text view

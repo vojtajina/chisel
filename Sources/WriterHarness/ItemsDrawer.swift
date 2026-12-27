@@ -14,57 +14,30 @@ struct ItemsDrawer: View {
         let flagged = shown.filter(\.isFlagged).count
         let busy = doc.isBusy(artifact) || (artifact == .post && doc.isBusy(key: "ready"))
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if busy {
-                    ProgressView().controlSize(.small)
-                    Text("Claude is reading…")
-                } else if doc.isBusy(key: "sync") {
-                    ProgressView().controlSize(.small)
-                    Text("Checking the parts still fit…")
-                } else {
-                    Text(shown.isEmpty ? "" : "\(shown.count) to review" + (flagged > 0 ? " · \(flagged) flagged" : ""))
-                }
-                Spacer()
-                if flagged > 0 && flagged < shown.count {
-                    Menu("Clear") {
-                        Button("Clear Unflagged") { doc.clearItems(artifact, keepFlagged: true) }
-                        Button("Clear All") { doc.clearItems(artifact) }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .help("Remove feedback, ideas and edits on this \(artifact.longLabel)")
-                } else if !shown.isEmpty {
-                    Button("Clear All") { doc.clearItems(artifact) }
-                        .buttonStyle(.borderless)
-                        .help("Remove all feedback, ideas and edits on this \(artifact.longLabel)")
-                }
-            }
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
+            header(shown: shown, flagged: flagged, busy: busy)
             Divider()
 
             if shown.isEmpty {
                 Spacer()
                 if !busy {
-                    Text("Nothing to review.\n✦ asks Claude for feedback or ideas,\nor ask anything below.")
-                        .font(.callout)
+                    Text("Nothing to review")
+                        .font(Theme.font)
+                        .foregroundStyle(.secondary)
+                    Text("Ask Claude with ✦, or ask anything below.")
+                        .font(Theme.small)
                         .foregroundStyle(.tertiary)
-                        .multilineTextAlignment(.center)
-                        .padding(24)
+                        .padding(.top, 2)
                 }
                 Spacer()
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 2) {
                             ForEach(shown) { item in
-                                ItemRow(doc: doc, item: item)
-                                    .id(item.id)
-                                Divider().padding(.leading, 12)
+                                ItemRow(doc: doc, item: item).id(item.id)
                             }
                         }
+                        .padding(6)
                     }
                     .onChange(of: model.selectedItemId) { _, id in
                         guard let id, let item = doc.item(id) else { return }
@@ -74,11 +47,40 @@ struct ItemsDrawer: View {
                 }
             }
 
-            Divider()
             ChatInput(doc: doc, artifact: artifact)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .animation(.snappy(duration: 0.2), value: shown.map(\.id))
+    }
+
+    private func header(shown: [Item], flagged: Int, busy: Bool) -> some View {
+        HStack(spacing: 8) {
+            if busy || doc.isBusy(key: "sync") {
+                ProgressView().controlSize(.small)
+                Text(busy ? "Claude is reading…" : "Checking the parts still fit…")
+            } else if !shown.isEmpty {
+                Text("\(shown.count) to review" + (flagged > 0 ? " · \(flagged) flagged" : ""))
+            }
+            Spacer()
+            if flagged > 0 && flagged < shown.count {
+                Menu("Clear") {
+                    Button("Clear Unflagged") { doc.clearItems(artifact, keepFlagged: true) }
+                    Button("Clear All") { doc.clearItems(artifact) }
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Remove feedback, ideas and edits on this \(artifact.longLabel)")
+            } else if !shown.isEmpty {
+                Button("Clear All") { doc.clearItems(artifact) }
+                    .buttonStyle(.borderless)
+                    .help("Remove all feedback, ideas and edits on this \(artifact.longLabel)")
+            }
+        }
+        .font(Theme.small)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 14)
+        .frame(height: 36)
     }
 }
 
@@ -98,30 +100,17 @@ struct ChatInput: View {
         let selection = model.editorSelection
         VStack(alignment: .leading, spacing: 6) {
             if let selection {
-                Label {
-                    Text(selection.trimmingCharacters(in: .whitespacesAndNewlines)).lineLimit(1)
-                } icon: {
-                    Image(systemName: "text.quote")
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help("Your question will be about this selected passage")
+                Text("“\(selection.trimmingCharacters(in: .whitespacesAndNewlines))”")
+                    .font(Theme.small)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .help("Your question will be about this selected passage")
             }
-            HStack(alignment: .bottom, spacing: 6) {
-                TextField(selection == nil ? "Ask about this \(artifact.longLabel)…" : "Ask about the selection…",
-                          text: draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .onSubmit(send)
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.title3)
-                }
-                .buttonStyle(.borderless)
-                .disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            MessageField(placeholder: selection == nil ? "Ask about this \(artifact.longLabel)…" : "Ask about the selection…",
+                         text: draft, focused: $focused, onSend: send)
         }
-        .padding(12)
+        .padding(10)
     }
 
     private func send() {
@@ -142,100 +131,75 @@ struct ItemRow: View {
     @State private var rejecting = false
     @State private var reason = ""
     @State private var expanded = false
+    @State private var hovering = false
 
-    private var icon: String {
-        if item.fromSync == true { return "arrow.triangle.2.circlepath" }
-        return switch item.kind {
-        case .feedback: "text.bubble"
-        case .idea: "lightbulb"
-        case .edit: "pencil"
-        case .title: "textformat"
-        case .discussion: "bubble.left.and.bubble.right"
+    private var acceptHelp: String {
+        switch item.kind {
+        case .feedback: "Done: I've addressed this"
+        case .idea: nested || item.artifact == .post ? "Pick this option" : "Use this"
+        case .edit: "Apply this change"
+        case .title: "Use this title"
+        case .discussion: "Close this discussion"
         }
     }
 
-    private var acceptLabel: String {
-        switch item.kind {
-        case .feedback: "Done"
-        case .idea: nested || item.artifact == .post ? "Pick" : "Use"
-        case .edit: "Apply"
-        case .title: "Use"
-        case .discussion: "Close"
+    /// An open edit to the text in the editor right now.
+    private var canPreview: Bool {
+        item.kind == .edit && item.status == .open && item.artifact == model.artifact
+    }
+
+    private var tag: String? {
+        switch item.tag {
+        case .scope: "Out of scope"
+        case .voice: "Voice"
+        case nil: item.fromSync == true ? "Keeps the parts in sync" : nil
         }
     }
 
     var body: some View {
         let selected = model.selectedItemId == item.id
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: item.isFlagged ? "flag.fill" : icon)
-                    .font(.caption)
-                    .foregroundStyle(item.isFlagged ? AnyShapeStyle(Color.red) : AnyShapeStyle(.tertiary))
-                    .frame(width: 14)
-                VStack(alignment: .leading, spacing: 6) {
-                    if item.kind == .edit {
-                        DiffText(before: item.before ?? "", after: item.after ?? "")
-                            .font(.system(size: 13.5, design: .serif))
-                        if !item.text.isEmpty {
-                            Text(item.text).font(.caption).foregroundStyle(.secondary)
-                        }
-                    } else {
-                        Text(item.text)
-                            .font(.system(size: 13.5))
-                            .textSelection(.enabled)
-                            .strikethrough(item.status == .rejected, color: .secondary)
-                    }
-                    if let note = item.titleNote {
-                        TitleNoteView(note: note)
-                    }
-                    if let tag = item.tag {
-                        Text(tag == .scope ? "out of scope" : "voice")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Color.secondary.opacity(0.12), in: Capsule())
-                    }
-                    if let anchor = item.anchor {
-                        Text("“\(anchor)”")
-                            .font(.caption).italic()
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    if item.status == .rejected, let r = item.rejectReason {
-                        Text("Rejected: \(r)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    if item.status == .stale {
-                        Text("The text changed since this was suggested.")
-                            .font(.caption).foregroundStyle(.orange)
+        VStack(alignment: .leading, spacing: 6) {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture { model.reveal(item.id) }
+                .contextMenu {
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.kind == .edit ? (item.after ?? "") : item.text, forType: .string)
                     }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .contentShape(Rectangle())
-            // Simultaneous, so it also fires over selectable text.
-            .simultaneousGesture(TapGesture().onEnded { model.reveal(item.id) })
 
-            actions.padding(.leading, 22)
+            actions
 
             if rejecting {
-                HStack {
+                HStack(spacing: 6) {
                     TextField("Why not? (optional, Claude will remember)", text: $reason)
                         .textFieldStyle(.roundedBorder)
+                        .font(Theme.font)
                         .onSubmit(confirmReject)
                         .onExitCommand { rejecting = false }
                     Button("Reject", action: confirmReject)
                 }
-                .padding(.leading, 22)
             }
 
             if expanded && !nested {
                 ThreadView(doc: doc, item: item)
-                    .padding(.leading, 22)
+                    .padding(.top, 4)
             }
         }
-        .padding(nested ? 10 : 12)
-        .background(selected ? Color.accentColor.opacity(0.08) : .clear)
-        .opacity(item.isActive || nested ? 1 : 0.65)
+        .padding(.horizontal, 10)
+        .padding(.top, nested ? 8 : 10)
+        .padding(.bottom, nested ? 4 : 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+            .fill(selected ? Color.accentColor.opacity(0.1) : Color.primary.opacity(hovering && !nested ? 0.035 : 0)))
+        .onHover { h in
+            hovering = h
+            // Hovering an edit shows it as a diff in the editor.
+            if canPreview, h { model.previewItemId = item.id }
+            else if model.previewItemId == item.id { model.previewItemId = nil }
+        }
+        .onDisappear { if model.previewItemId == item.id { model.previewItemId = nil } }
         .onChange(of: model.selectedItemId) { _, id in
             if id == item.id, item.threadId != nil { expanded = true }
         }
@@ -243,67 +207,98 @@ struct ItemRow: View {
     }
 
     @ViewBuilder
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let tag { Tag(text: tag) }
+            if item.kind == .edit && canPreview {
+                // The diff itself shows in the editor on hover; here just what it's for.
+                if item.text.isEmpty {
+                    Text("“\((item.after ?? "").trimmingCharacters(in: .whitespacesAndNewlines))”")
+                        .font(Theme.font)
+                        .lineLimit(3)
+                } else {
+                    Text(item.text).font(Theme.font)
+                }
+            } else if item.kind == .edit {
+                // Can't be previewed here (another tab, or the text changed): show the diff in place.
+                DiffText(before: item.before ?? "", after: item.after ?? "")
+                    .font(Theme.font)
+                if !item.text.isEmpty {
+                    Text(item.text).font(Theme.small).foregroundStyle(.secondary)
+                }
+            } else {
+                Text(item.text).font(Theme.font)
+            }
+            if let note = item.titleNote {
+                TitleNoteView(note: note).padding(.top, 2)
+            }
+            if let anchor = item.anchor {
+                Text("“\(anchor)”")
+                    .font(Theme.small)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if item.status == .stale {
+                Text("The text changed since this was suggested.")
+                    .font(Theme.small)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
     private var actions: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 0) {
             switch item.status {
             case .open where item.kind == .discussion:
-                Button("Close", systemImage: "checkmark") { doc.accept(item.id) }
-                    .help("End this discussion — remove it from the list")
+                IconButton("checkmark") { doc.accept(item.id) }.help(acceptHelp)
                 discussButton
             case .open where item.kind == .feedback && !nested, .todo:
-                Button("Done", systemImage: "checkmark") { doc.markDone(item.id) }
-                    .help("Addressed — remove from the list")
+                IconButton("checkmark") { doc.markDone(item.id) }.help(acceptHelp)
                 if item.status == .open { rejectButton }
                 flagButton
                 discussButton
                 if item.tag == .scope, item.passage != nil {
-                    Button("Extract into new post", systemImage: "arrow.up.right.square") { model.extract(item.id) }
-                        .help("Move this passage, word for word, into a new post and cut it from this one")
+                    IconButton("arrow.up.right.square") { model.extract(item.id) }
+                        .help("Extract into a new post: moves this passage there word for word and cuts it from this one")
                 }
             case .open:
-                Button(acceptLabel, systemImage: "checkmark", action: accept)
+                IconButton("checkmark", action: accept).help(acceptHelp)
                 rejectButton
                 if !nested { flagButton }
                 discussButton
             case .stale:
                 if doc.isBusy(key: "regen.\(item.id)") {
-                    ProgressView().controlSize(.mini)
+                    ProgressView().controlSize(.mini).frame(width: 26, height: 22)
                 } else {
-                    Button("Regenerate", systemImage: "arrow.triangle.2.circlepath") {
-                        Task { await doc.regenerate(item.id) }
-                    }
+                    IconButton("arrow.clockwise") { Task { await doc.regenerate(item.id) } }
+                        .help("Ask Claude again against the current text")
                 }
-                Button("Dismiss", systemImage: "xmark") { doc.reject(item.id, reason: "outdated") }
+                IconButton("xmark") { doc.reject(item.id, reason: "outdated") }.help("Dismiss")
             case .done, .rejected:
-                EmptyView()  // only shown for options inside a thread
+                EmptyView()
             }
         }
-        .buttonStyle(.borderless)
-        .labelStyle(.titleAndIcon)
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .padding(.leading, -6)  // line the first icon up with the text
     }
 
     private var flagButton: some View {
-        Button { doc.toggleFlag(item.id) } label: {
-            Image(systemName: item.isFlagged ? "flag.fill" : "flag")
-        }
-        .foregroundStyle(item.isFlagged ? Color.red : .secondary)
-        .help(item.isFlagged ? "Flagged as must-fix. Click to unflag (⇧⌘M)" : "Must fix before it's done (⇧⌘M)")
+        IconButton(item.isFlagged ? "flag.fill" : "flag", tint: item.isFlagged ? .red : nil) { doc.toggleFlag(item.id) }
+            .help(item.isFlagged ? "Flagged as must-fix. Click to unflag (⇧⌘M)" : "Flag: must fix before it's done (⇧⌘M)")
     }
 
     private var rejectButton: some View {
-        Button { rejecting.toggle() } label: { Image(systemName: "xmark") }
-            .help("Not useful — tell Claude why (optional)")
+        IconButton("xmark") { rejecting.toggle() }
+            .help("Not useful: tell Claude why (optional)")
     }
 
     @ViewBuilder
     private var discussButton: some View {
         if !nested {
-            Button {
+            IconButton(item.threadId == nil ? "bubble.left" : "bubble.left.fill") {
                 withAnimation(.snappy) { expanded.toggle() }
-            } label: {
-                Image(systemName: item.threadId == nil ? "bubble.left" : "bubble.left.fill")
             }
             .help(expanded ? "Hide discussion" : (item.threadId == nil ? "Discuss with Claude" : "Show discussion"))
         }
@@ -330,19 +325,19 @@ struct TitleNoteView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            line("plus.circle", .green, note.good)
-            line("minus.circle", .red, note.bad)
-            line("eye", .secondary, note.perceived)
+            line("plus", note.good)
+            line("minus", note.bad)
+            line("eye", note.perceived)
         }
-        .font(.caption)
+        .font(Theme.small)
         .foregroundStyle(.secondary)
     }
 
     @ViewBuilder
-    private func line(_ icon: String, _ tint: Color, _ text: String?) -> some View {
+    private func line(_ icon: String, _ text: String?) -> some View {
         if let text, !text.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Image(systemName: icon).foregroundStyle(tint.opacity(0.8))
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: icon).frame(width: 10)
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -17,6 +17,13 @@ struct ArtifactView: View {
         }
     }
 
+    /// The edit hovered in the side panel, if it can be shown in this editor.
+    private var previewItem: Item? {
+        guard let id = model.previewItemId, let item = doc.item(id), item.kind == .edit, item.status == .open,
+              item.artifact == artifact else { return nil }
+        return item
+    }
+
     var body: some View {
         WriterTextView(
             doc: doc,
@@ -30,7 +37,8 @@ struct ArtifactView: View {
             onSelectionChange: { sel in
                 // Can fire during a view update (e.g. adopting disk changes); don't mutate state there.
                 DispatchQueue.main.async { if model.editorSelection != sel { model.editorSelection = sel } }
-            })
+            },
+            preview: previewItem)
             .id("\(ObjectIdentifier(doc).hashValue)#\(artifact.rawValue)")  // stable across renames
             .background(Color(nsColor: .textBackgroundColor))
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -55,10 +63,12 @@ struct StatusBar: View {
                 Spacer()
                 Text(Self.summary(text, selection: selection))
             }
-            .font(.system(size: 11).monospacedDigit())
+            .font(Theme.small.monospacedDigit())
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .frame(height: 22)
+            // Clear of the window's rounded corners.
+            .padding(.leading, 18)
+            .padding(.trailing, 18)
+            .frame(height: 26)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -116,9 +126,13 @@ struct PinButton: View {
         Button {
             pinned ? doc.unpinCore() : doc.pinCore()
         } label: {
-            Label(pinned ? "Pinned" : "Pin core", systemImage: pinned ? "pin.fill" : "pin")
+            HStack(spacing: 4) {
+                Image(systemName: pinned ? "pin.fill" : "pin")
+                Text(pinned ? "Pinned" : "Pin core")
+            }
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .foregroundStyle(pinned ? Color.accentColor : .secondary)
         .disabled(!pinned && doc.isEmpty(.core))
         .help(pinned ? "This is the core message. Click to unpin." : "Pin when this says what you mean")
@@ -135,8 +149,9 @@ struct ReadinessBar: View {
         let ready = Readiness.isReady(results)
         Button { open.toggle() } label: {
             HStack(spacing: 6) {
-                HStack(spacing: 2) {
-                    ForEach(results) { r in Segment(state: r.state) }
+                // Checks that don't apply to this post aren't shown.
+                HStack(spacing: 3) {
+                    ForEach(results.filter { $0.state != .off }) { r in Segment(done: r.state == .pass) }
                 }
                 if ready {
                     Text("Ready to ship").foregroundStyle(.green)
@@ -158,27 +173,13 @@ struct ReadinessBar: View {
         return "\(applicable.filter { $0.state == .pass }.count) of \(applicable.count) checks pass. Click for details."
     }
 
+    /// Done (green) or not (grey); nothing in between.
     struct Segment: View {
-        let state: CheckState
+        let done: Bool
         var body: some View {
-            RoundedRectangle(cornerRadius: 1.5)
-                .fill(fill)
-                .overlay(RoundedRectangle(cornerRadius: 1.5).strokeBorder(stroke, lineWidth: 1))
-                .frame(width: 12, height: 6)
-        }
-        private var fill: Color {
-            switch state {
-            case .pass: .green.opacity(0.75)
-            case .fail, .pending, .off: .clear
-            }
-        }
-        private var stroke: Color {
-            switch state {
-            case .pass: .clear
-            case .fail: .secondary
-            case .pending: .secondary.opacity(0.5)
-            case .off: .secondary.opacity(0.2)
-            }
+            Capsule()
+                .fill(done ? Color.green : Color.primary.opacity(0.15))
+                .frame(width: 14, height: 5)
         }
     }
 }
@@ -193,19 +194,20 @@ struct ReadinessPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(Readiness.isReady(results) ? "Ready to ship" : "Before it's done")
-                    .font(.headline)
+                    .font(Theme.font.weight(.semibold))
                 Spacer()
                 if doc.isBusy(key: "ready") {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Is it ready?") { model.checkReadiness() }
+                    Button("Is It Ready?") { model.checkReadiness() }
+                        .controlSize(.small)
                         .help("Ask Claude, as your editor, whether this can ship (⇧⌘R)")
                 }
             }
             .padding(12)
             if let v = doc.editorVerdict {
-                Label(v.reason, systemImage: v.pass ? "checkmark.seal" : "text.bubble")
-                    .font(.callout)
+                Text(v.reason)
+                    .font(Theme.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 12)
@@ -223,19 +225,20 @@ struct ReadinessPopover: View {
     @ViewBuilder
     private func row(_ r: CheckResult) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon(r.state))
-                .foregroundStyle(r.state == .pass ? .green : .secondary)
+            Image(systemName: r.state == .pass ? "checkmark.circle.fill" : "circle")
+                .font(Theme.font)
+                .foregroundStyle(r.state == .pass ? Color.green : Color.primary.opacity(0.25))
                 .frame(width: 16)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(r.check.title)
-                    .foregroundStyle(r.state == .off ? .secondary : .primary)
+                    .font(Theme.font)
                 Text(r.detail)
-                    .font(.caption)
+                    .font(Theme.small)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 ForEach(r.questions, id: \.self) { q in
-                    Label(q, systemImage: "questionmark.circle")
-                        .font(.caption)
+                    Text("· " + q)
+                        .font(Theme.small)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -278,7 +281,7 @@ struct ReadinessPopover: View {
             }
         }
         .buttonStyle(.borderless)
-        .font(.caption)
+        .font(Theme.small)
     }
 
     private func showFlagged() { showFirst(\.isFlagged) }
@@ -286,14 +289,5 @@ struct ReadinessPopover: View {
     private func showFirst(_ match: (Item) -> Bool) {
         guard let item = doc.items.first(where: { $0.isActive && $0.parentId == nil && match($0) }) else { return }
         model.reveal(item.id)
-    }
-
-    private func icon(_ s: CheckState) -> String {
-        switch s {
-        case .pass: "checkmark.circle.fill"
-        case .fail: "circle"
-        case .pending: "circle.dotted"
-        case .off: "minus.circle"
-        }
     }
 }

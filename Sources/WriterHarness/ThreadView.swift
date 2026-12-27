@@ -46,40 +46,30 @@ struct ThreadView: View {
                 switch entry {
                 case .message(let m):
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(m.role.rawValue)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.tertiary)
+                        Text(m.role == .author ? "You" : "Claude")
+                            .font(Theme.small.weight(.medium))
+                            .foregroundStyle(.secondary)
                         Text(m.text)
-                            .font(.system(size: 13))
+                            .font(Theme.font)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 case .child(let child):
                     ItemRow(doc: doc, item: child, nested: true)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(.quaternary.opacity(0.35)))
+                        .background(RoundedRectangle(cornerRadius: Theme.corner, style: .continuous)
+                            .fill(Color.primary.opacity(0.04)))
                 }
             }
 
             if busy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text("Claude is thinking…").font(.caption).foregroundStyle(.secondary)
+                    Text("Claude is thinking…").font(Theme.small).foregroundStyle(.secondary)
                 }
             }
 
-            HStack(alignment: .bottom, spacing: 6) {
-                TextField(item.threadId == nil ? "What do you want to ask?" : "Reply…",
-                          text: draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .onSubmit(send)
-                Button(action: send) {
-                    Image(systemName: "arrow.up.circle.fill").font(.title3)
-                }
-                .buttonStyle(.borderless)
-                .disabled(busy || draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            MessageField(placeholder: item.threadId == nil ? "What do you want to ask?" : "Reply…",
+                         text: draft, disabled: busy, focused: $focused, onSend: send)
         }
         .onAppear {
             doc.loadThread(item.id)

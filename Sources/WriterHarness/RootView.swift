@@ -35,7 +35,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 16) {
             Text("Chisel")
-                .font(.system(size: 34, weight: .semibold, design: .serif))
+                .font(.system(size: 28, weight: .semibold))
             Text("Point it at your Obsidian vault. Posts live in a Writing folder inside it.")
                 .foregroundStyle(.secondary)
             Button("Choose Vault…") { model.chooseVault() }
@@ -53,7 +53,7 @@ struct EmptyPostView: View {
     var body: some View {
         VStack(spacing: 14) {
             Text("No post open")
-                .font(.system(size: 22, design: .serif))
+                .font(Theme.font)
                 .foregroundStyle(.secondary)
             HStack {
                 Button("New Post") { model.newPost() }
@@ -73,7 +73,7 @@ struct NoticeView: View {
         if let message {
             HStack(spacing: 10) {
                 Text(message)
-                    .font(.callout)
+                    .font(Theme.font)
                     .lineLimit(3)
                 if model.doc?.lastError == nil, let post = model.noticePost {
                     Button("Open") {
@@ -87,7 +87,7 @@ struct NoticeView: View {
                     model.notice = nil
                     model.noticePost = nil
                 } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.semibold))
+                    Image(systemName: "xmark").font(Theme.small.weight(.semibold))
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)

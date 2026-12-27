@@ -73,6 +73,9 @@ Everything Claude produces is an **item**: feedback, an idea, or an edit. You ca
 - **Reject** it (✕), optionally with a reason. Claude sees rejections on later runs and won't repeat them.
 - **Discuss** it in a thread. Anything Claude offers there that you could accept (options, rewrites, titles) comes back as a diff; **Apply** writes it into the text. Alternatives for the same passage are separate diffs, and applying one dismisses the rest. Applying the last open diff resolves the feedback it came from.
 
+Hover a proposed edit in the side panel to preview it in the editor: removed words in red, added in
+green. Click ✓ to apply it; move away and the text is untouched.
+
 The side panel lists only what's still waiting on you. Resolved items leave it (history keeps them).
 **Flag** (⚑, ⇧⌘M) marks an item as must-fix before the post is done. Only you rank items; Claude never
 does. Flagged items sit at the top and get a solid red underline in the editor. **Clear All** removes

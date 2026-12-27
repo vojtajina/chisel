@@ -24,6 +24,8 @@ final class AppModel {
     var selectedItemId: String?
     /// Bumped to ask the editor to scroll to the selected item's text (again, even if already selected).
     var revealRequest = 0
+    /// The edit hovered in the side panel, previewed as a diff in the editor.
+    var previewItemId: String?
     /// Text currently selected in the main editor (nil when nothing is selected).
     var editorSelection: String?
     var askGitInit = false

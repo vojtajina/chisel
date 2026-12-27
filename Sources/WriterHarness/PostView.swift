@@ -70,16 +70,11 @@ struct PostView: View {
                         Image(systemName: "sidebar.right")
                             .overlay(alignment: .topTrailing) {
                                 if count > 0 && !model.showItems {
-                                    Text("\(count)")
-                                        .font(.system(size: 9, weight: .bold))
-                                        .foregroundStyle(.white)
-                                        .padding(.horizontal, 4).padding(.vertical, 1)
-                                        .background(Color.orange, in: Capsule())
-                                        .offset(x: 9, y: -7)
+                                    Circle().fill(Theme.badge).frame(width: 6, height: 6).offset(x: 4, y: -3)
                                 }
                             }
                     }
-                    .help("Feedback, ideas & edits")
+                    .help("Feedback, ideas & edits (⌘I)")
                 }
             }
     }
@@ -90,11 +85,12 @@ struct ArtifactTabs: View {
     let doc: PostDocument
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(Artifact.allCases) { a in
                 TabButton(doc: doc, artifact: a)
             }
         }
+        .padding(.horizontal, 2)
     }
 }
 
@@ -106,46 +102,36 @@ private struct TabButton: View {
 
     var body: some View {
         let selected = model.artifact == artifact
+        let waiting = doc.activeCount(artifact)
         let proposals = doc.proposalCount(artifact)
-        let others = doc.activeCount(artifact)
         let flagged = doc.flaggedCount(artifact)
         Button { model.artifact = artifact } label: {
             Text(artifact.label)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? .primary : (doc.isEmpty(artifact) ? .tertiary : .secondary))
+                .font(Theme.font)
+                .foregroundStyle(selected ? .primary : .secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Capsule().fill(Color.primary.opacity(selected ? 0.1 : (hovering ? 0.06 : 0))))
+                // Something waiting on this tab: a blue dot, like an unread message.
                 .overlay(alignment: .topTrailing) {
-                    // Red: flagged must-fix. Blue: changes to apply or reject. Orange: other things to review.
-                    if flagged > 0 {
-                        Text("\(flagged)")
-                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3.5).padding(.vertical, 0.5)
-                            .background(Color.red, in: Capsule())
-                            .offset(x: 11, y: -5)
-                    } else if proposals > 0 {
-                        Text("\(proposals)")
-                            .font(.system(size: 8.5, weight: .bold).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 3.5).padding(.vertical, 0.5)
-                            .background(Color.accentColor, in: Capsule())
-                            .offset(x: 11, y: -5)
-                    } else if others > 0 {
-                        Circle().fill(Color.orange).frame(width: 5, height: 5).offset(x: 6, y: 0)
+                    if waiting > 0 && !selected {
+                        Circle().fill(Theme.badge).frame(width: 6, height: 6).offset(x: -3, y: 2)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.primary.opacity(hovering ? 0.08 : 0)))
-                .contentShape(RoundedRectangle(cornerRadius: 7))
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(flagged > 0 ? "\(flagged) flagged must-fix item\(flagged == 1 ? "" : "s")" + (others > flagged ? ", \(others - flagged) more to review" : "")
-              : proposals > 0 ? "\(proposals) proposed change\(proposals == 1 ? "" : "s") to apply or reject"
-              : others > 0 ? "\(others) item\(others == 1 ? "" : "s") to review" : "")
+        .help(Self.help(waiting: waiting, proposals: proposals, flagged: flagged))
+    }
+
+    static func help(waiting: Int, proposals: Int, flagged: Int) -> String {
+        guard waiting > 0 else { return "" }
+        var parts = ["\(waiting) to review"]
+        if proposals > 0 { parts.append("\(proposals) proposed change\(proposals == 1 ? "" : "s")") }
+        if flagged > 0 { parts.append("\(flagged) flagged") }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -164,27 +150,25 @@ struct PostSwitcher: View {
             if editing {
                 TextField("Post name", text: $draft)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(Theme.font.weight(.semibold))
                     .focused($fieldFocused)
                     .frame(width: 320)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color(nsColor: .textBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.6)))
+                    .background(Capsule().fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.6)))
                     .onSubmit { commit() }
                     .onExitCommand { editing = false }
                     .onChange(of: fieldFocused) { _, focused in if !focused && editing { commit() } }
             } else {
                 Text(doc.displayTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(Theme.font.weight(.semibold))
                     .foregroundStyle(doc.isUntitled ? .secondary : .primary)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .frame(maxWidth: 380, alignment: .leading)
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.leading, 8)
+                    .padding(.leading, 12)
                     .padding(.vertical, 5)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { startEditing() }
@@ -195,16 +179,15 @@ struct PostSwitcher: View {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
+                    .padding(.leading, 5)
+                    .padding(.trailing, 10)
                     .padding(.vertical, 8)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Switch post")
         }
-        .background(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(!editing && (hovering || open) ? 0.08 : 0)))
+        .background(Capsule().fill(Color.primary.opacity(!editing && (hovering || open) ? 0.06 : 0)))
         .onHover { hovering = $0 }
         .onChange(of: doc.paths) { _, _ in model.postMoved() }
         .popover(isPresented: $open, arrowEdge: .bottom) {
@@ -259,7 +242,8 @@ struct PostPicker: View {
             Divider()
             if filtered.isEmpty {
                 Text(posts.isEmpty ? "No posts yet" : "No matches")
-                    .foregroundStyle(.tertiary)
+                    .font(Theme.font)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
                 ScrollView {
@@ -281,7 +265,7 @@ struct PostPicker: View {
                 Button("Open Folder…", action: onOpenFolder)
             }
             .buttonStyle(.borderless)
-            .font(.callout)
+            .font(Theme.small)
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
@@ -298,16 +282,16 @@ struct PostPicker: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(post.displayTitle)
-                        .font(.system(size: 13, weight: isCurrent ? .semibold : .regular))
+                        .font(Theme.font.weight(isCurrent ? .semibold : .regular))
                         .foregroundStyle(post.title == nil ? .secondary : .primary)
                         .lineLimit(1)
                     Text(post.modified.formatted(.relative(presentation: .named)))
-                        .font(.caption)
+                        .font(Theme.small)
                         .foregroundStyle(.tertiary)
                 }
                 Spacer(minLength: 8)
                 if isCurrent {
-                    Image(systemName: "checkmark").font(.caption).foregroundStyle(.secondary)
+                    Image(systemName: "checkmark").font(Theme.small).foregroundStyle(.secondary)
                 }
             }
             .padding(.horizontal, 8)
@@ -315,7 +299,7 @@ struct PostPicker: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(highlighted == post.folder ? 0.08 : 0)))
+                    .fill(Color.primary.opacity(highlighted == post.folder ? 0.06 : 0)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
