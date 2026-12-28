@@ -7,6 +7,9 @@ public enum AIAction: String, CaseIterable, Sendable {
     /// Finds sources for the selected passage on the web and links them.
     case sources
 
+    /// A narrow, mechanical task that runs at `PostDocument.routineEffort`.
+    public var isRoutine: Bool { self == .polish || self == .simplify }
+
     /// Searches the web; much slower than the rest.
     public var usesWeb: Bool { self == .claims || self == .sources }
 
@@ -188,26 +191,34 @@ public enum Prompts {
         return s
     }
 
+    /// What was suggested before, so Claude doesn't repeat itself. Compact: the point and a short quote
+    /// are enough to recognize a suggestion (full edit texts made this most of the prompt).
     static func history(_ all: [Item]) -> String {
         let items = all.filter { $0.kind != .discussion }  // the author's own conversations aren't suggestions
         func line(_ i: Item) -> String {
-            var l = "- [\(i.artifact.rawValue)/\(i.kind.rawValue)] \(i.text)"
-            if i.kind == .edit, let b = i.before, let a = i.after { l += " (\"\(b)\" → \"\(a)\")" }
+            var l = "- [\(i.artifact.rawValue)/\(i.kind.rawValue)] \(clip(i.text, 200))"
+            if i.kind == .edit, let b = i.before, let a = i.after { l += " (\"\(clip(b, 60))\" → \"\(clip(a, 60))\")" }
             if let r = i.rejectReason, !r.isEmpty { l += " — author's reason: \(r)" }
             return l
         }
-        let rejected = items.filter { $0.status == .rejected }
+        let rejected = items.filter { $0.status == .rejected }.suffix(40)
         let todo = items.filter { $0.status == .todo }
         let open = items.filter { $0.status == .open }
-        let done = items.filter { $0.status == .done }
+        let done = items.filter { $0.status == .done }.suffix(20)
         guard !items.isEmpty else { return "" }
         var s = "<review_history>\n"
         if !rejected.isEmpty { s += "Rejected by the author (do not suggest again):\n" + rejected.map(line).joined(separator: "\n") + "\n" }
         if !todo.isEmpty { s += "Accepted, author is working on it:\n" + todo.map(line).joined(separator: "\n") + "\n" }
         if !open.isEmpty { s += "Suggested earlier, not reviewed yet:\n" + open.map(line).joined(separator: "\n") + "\n" }
-        if !done.isEmpty { s += "Already addressed/applied:\n" + done.suffix(30).map(line).joined(separator: "\n") + "\n" }
+        if !done.isEmpty { s += "Already addressed/applied:\n" + done.map(line).joined(separator: "\n") + "\n" }
         s += "</review_history>\n"
         return s
+    }
+
+    /// The first `n` characters on one line, with "…" if cut.
+    static func clip(_ s: String, _ n: Int) -> String {
+        let one = s.split(whereSeparator: \.isNewline).joined(separator: " ")
+        return one.count <= n ? one : String(one.prefix(n)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
     // MARK: Tasks

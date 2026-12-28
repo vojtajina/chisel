@@ -38,6 +38,9 @@ suggestion); click one to see it in the side panel. Untouched new posts are disc
 
 First launch asks for your vault and offers to turn on history (a local git repo in the vault).
 Requires the `claude` CLI, logged in with your subscription (path configurable in Settings).
+Narrow, mechanical calls (the sync check, Polish, Simplify, Suggest fixes, worth-sharing, the seam
+fix, regenerating an outdated edit) run at low effort, which makes them noticeably faster with the same
+results. Calls that need judgment (feedback, ideas, titles, Is it ready?, discussions) use your default.
 
 ## Personas
 

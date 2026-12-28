@@ -93,6 +93,9 @@ struct WriterTextView: NSViewRepresentable {
         /// The edit shown as a diff right now, and what to put back afterwards.
         private var previewing: String?
         private var beforePreview: (selection: [NSValue], scroll: NSPoint)?
+        /// What the text was last styled for. A full restyle re-lays out the whole document, and SwiftUI
+        /// updates the view for unrelated reasons (hovering the side panel, spinners), so unchanged input skips it.
+        private var styled: (text: String, decorations: [Item], selectedId: String?)?
 
         init(_ parent: WriterTextView) { self.parent = parent }
 
@@ -162,6 +165,10 @@ struct WriterTextView: NSViewRepresentable {
 
         func restyle() {
             guard previewing == nil, let tv = textView, let storage = tv.textStorage else { return }
+            if let s = styled, s.text == tv.string, s.decorations == parent.decorations, s.selectedId == parent.selectedId {
+                return
+            }
+            styled = (tv.string, parent.decorations, parent.selectedId)
             Styler.apply(to: storage, artifact: parent.artifact, decorations: parent.decorations,
                          selectedId: parent.selectedId)
             tv.typingAttributes = Styler.base
@@ -190,6 +197,7 @@ struct WriterTextView: NSViewRepresentable {
 
             beforePreview = (tv.selectedRanges, clip.bounds.origin)
             previewing = item.id
+            styled = nil
             tv.isEditable = false
 
             // The plain styled text, without the other suggestions' highlights.

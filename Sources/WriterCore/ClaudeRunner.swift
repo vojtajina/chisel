@@ -95,7 +95,8 @@ public struct ClaudeRunner: Sendable {
         system: String,
         schema: String,
         resume: String? = nil,
-        webSearch: Bool = false
+        webSearch: Bool = false,
+        effort: String? = nil
     ) async throws -> (sessionId: String, value: T) {
         // No tools by default: one fast turn that can't touch anything. Web search only where asked for.
         let tools = webSearch ? "WebSearch,WebFetch" : ""
@@ -104,9 +105,10 @@ public struct ClaudeRunner: Sendable {
         if webSearch { args += ["--allowedTools", tools] }
         if let model, !model.isEmpty { args += ["--model", model] }
         if let resume { args += ["--resume", resume] }
+        if let effort { args += ["--effort", effort] }
 
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-        Log.write("claude: \(T.self), prompt \(prompt.count) chars, system \(system.count)\(webSearch ? ", web" : "")\(resume.map { ", resume \($0)" } ?? "")")
+        Log.write("claude: \(T.self), prompt \(prompt.count) chars, system \(system.count)\(webSearch ? ", web" : "")\(effort.map { ", effort \($0)" } ?? "")\(resume.map { ", resume \($0)" } ?? "")")
         do {
             let data = try await Self.exec(claudePath, args, stdin: prompt, cwd: workDir)
             return try Self.decode(type, from: data)

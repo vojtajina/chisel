@@ -38,6 +38,10 @@ public final class PostDocument {
     /// Check consistency automatically after idle typing and applied changes (the app turns this on).
     @ObservationIgnored public var autoSync = false
     @ObservationIgnored public var syncIdleDelay: Duration = .seconds(10)
+    /// Effort for narrow, mechanical calls (sync, seam, polish, simplify, fixes, worth, regenerate): they
+    /// don't need deep thinking and were the slowest. Judgment calls (feedback, ideas, titles, readiness,
+    /// discussions) keep the default.
+    @ObservationIgnored public var routineEffort: String? = "low"
     @ObservationIgnored private var syncTimer: Task<Void, Never>?
     @ObservationIgnored private var syncAgain = false
     /// voice.md has real content (the voice check needs it).
@@ -390,7 +394,8 @@ public final class PostDocument {
                 prompt: Prompts.actionPrompt(action, artifact, ctx, selection: selection),
                 system: Prompts.system(ctx),
                 schema: Prompts.itemsSchema,
-                webSearch: action.usesWeb)
+                webSearch: action.usesWeb,
+                effort: action.isRoutine ? routineEffort : nil)
             let proposed = response.items.filter(action.allows)
             let new = makeItems(proposed, defaultArtifact: artifact, parentId: nil, source: ItemSource(action))
             items.append(contentsOf: new)
@@ -517,7 +522,7 @@ public final class PostDocument {
             let (_, response) = try await runner.run(
                 ItemsResponse.self,
                 prompt: Prompts.syncPrompt(changes: changes, targets: targets, ctx),
-                system: Prompts.system(ctx), schema: Prompts.itemsSchema)
+                system: Prompts.system(ctx), schema: Prompts.itemsSchema, effort: routineEffort)
             // Edits only on the parts that didn't change (never filling empty ones); feedback anywhere synced.
             let proposed = response.items.filter { p in
                 let a = p.artifact ?? .post
@@ -540,16 +545,30 @@ public final class PostDocument {
 
     // MARK: Readiness
 
-    public var readiness: [CheckResult] {
-        Readiness.evaluate(ReadinessInput(texts: texts, meta: meta, items: items,
-                                          voiceDescribed: voiceDescribed, length: lengthRange))
+    /// The checks, and whether the editor's verdict is current. Judging a verdict current diffs the body
+    /// (~10 ms on a long post), and views ask on every autosave, so it's cached until the inputs change.
+    @ObservationIgnored private var readinessCache: (key: Int, results: [CheckResult], editorCurrent: Bool)?
+
+    private func cachedReadiness() -> (results: [CheckResult], editorCurrent: Bool) {
+        var h = Hasher()
+        h.combine(texts[.core]); h.combine(texts[.post]); h.combine(meta.pinnedCore); h.combine(meta.verdicts)
+        h.combine(items); h.combine(voiceDescribed); h.combine(lengthRange)
+        let key = h.finalize()
+        if let c = readinessCache, c.key == key { return (c.results, c.editorCurrent) }
+        let results = Readiness.evaluate(ReadinessInput(texts: texts, meta: meta, items: items,
+                                                        voiceDescribed: voiceDescribed, length: lengthRange))
+        let editorCurrent = meta.verdicts?[Self.editorKey].map { Readiness.isCurrent($0, texts) } ?? false
+        readinessCache = (key, results, editorCurrent)
+        return (results, editorCurrent)
     }
+
+    public var readiness: [CheckResult] { cachedReadiness().results }
 
     public var isCorePinned: Bool { Readiness.isCorePinned(meta, core: text(.core)) }
 
     /// Claude's last overall verdict ("ship" passes), if the post hasn't changed much since.
     public var editorVerdict: Verdict? {
-        meta.verdicts?[Self.editorKey].flatMap { Readiness.isCurrent($0, texts) ? $0 : nil }
+        cachedReadiness().editorCurrent ? meta.verdicts?[Self.editorKey] : nil
     }
     static let editorKey = "editor"
 
@@ -592,7 +611,8 @@ public final class PostDocument {
         let ctx = context()
         do {
             let (_, r) = try await runner.run(WorthResponse.self, prompt: Prompts.worthPrompt(ctx),
-                                              system: Prompts.system(ctx), schema: Prompts.worthSchema)
+                                              system: Prompts.system(ctx), schema: Prompts.worthSchema,
+                                              effort: routineEffort)
             let questions = (r.questions ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             setVerdict(ReadinessCheck.worthSharing.rawValue,
                        Verdict(pass: r.pass, reason: r.reason, questions: r.pass ? nil : Array(questions.prefix(3)),
@@ -690,7 +710,8 @@ public final class PostDocument {
         let ctx = context()
         guard let (_, r) = try? await runner.run(ItemsResponse.self,
                                                  prompt: Prompts.seamPrompt(post: text(.post), removed: removed, ctx),
-                                                 system: Prompts.system(ctx), schema: Prompts.itemsSchema) else { return }
+                                                 system: Prompts.system(ctx), schema: Prompts.itemsSchema,
+                                                 effort: routineEffort) else { return }
         let edits = r.items.filter { $0.kind == .edit && ($0.artifact ?? .post) == .post && !($0.before ?? "").isEmpty }
         let new = makeItems(Array(edits.prefix(1)), defaultArtifact: .post, parentId: nil, source: .seam).filter { $0.status == .open }
         guard !new.isEmpty else { return }
@@ -721,7 +742,8 @@ public final class PostDocument {
         let ctx = context()
         do {
             let (_, r) = try await runner.run(ItemsResponse.self, prompt: Prompts.fixesPrompt(item, ctx),
-                                              system: Prompts.system(ctx), schema: Prompts.itemsSchema)
+                                              system: Prompts.system(ctx), schema: Prompts.itemsSchema,
+                                              effort: routineEffort)
             let edits = r.items.filter { $0.kind == .edit }
             let new = makeItems(edits, defaultArtifact: item.artifact, parentId: id, source: .fix)
                 .filter { $0.status == .open }.prefix(Self.fixCount)
@@ -827,7 +849,7 @@ public final class PostDocument {
             let (_, response) = try await runner.run(
                 ItemsResponse.self,
                 prompt: Prompts.regenerate(stale: item, ctx: ctx),
-                system: Prompts.system(ctx), schema: Prompts.itemsSchema)
+                system: Prompts.system(ctx), schema: Prompts.itemsSchema, effort: routineEffort)
             let new = makeItems(response.items.filter { $0.kind == .edit }, defaultArtifact: item.artifact,
                                 parentId: item.parentId, source: item.source ?? .thread)
             guard let idx = items.firstIndex(where: { $0.id == id }) else { return }

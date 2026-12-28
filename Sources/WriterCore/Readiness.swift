@@ -39,7 +39,7 @@ public struct CheckResult: Identifiable, Equatable, Sendable {
 }
 
 /// Target length for a persona's posts, written in voice.md or audience.md as "Length: 800–1500 words".
-public struct LengthRange: Equatable, Sendable {
+public struct LengthRange: Hashable, Sendable {
     public var min: Int
     public var max: Int
 

@@ -341,6 +341,10 @@ struct FakeClaude {
         await doc.run(.polish, on: .post)
         #expect(doc.items.count == 1 && doc.items[0].kind == .edit)
         #expect(doc.items[0].typeLabel == "Edit · Polish")
+        #expect(fake.argsLog.contains("--effort low"), "routine work runs at low effort")
+        fake.respond(#"{"items":[]}"#)
+        await doc.run(.feedback, on: .post)
+        #expect(fake.argsLog.split(separator: "\n").last?.contains("--effort") == false, "judgment keeps the default")
     }
 
     @Test func checkClaimsSearchesTheWebAndKeepsOnlyLinksAndClaims() async throws {
