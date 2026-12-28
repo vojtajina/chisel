@@ -13,8 +13,9 @@ struct ItemsDrawer: View {
             .sorted { ($0.isFlagged ? 0 : 1, $0.createdAt) < ($1.isFlagged ? 0 : 1, $1.createdAt) }
         let flagged = shown.filter(\.isFlagged).count
         let busy = doc.isBusy(artifact) || (artifact == .post && doc.isBusy(key: "ready"))
+        let searching = AIAction.allCases.contains { $0.usesWeb && doc.isBusy(key: "\($0.rawValue).\(artifact.rawValue)") }
         VStack(spacing: 0) {
-            header(shown: shown, flagged: flagged, busy: busy)
+            header(shown: shown, flagged: flagged, busy: busy, searching: searching)
             Divider()
 
             if shown.isEmpty {
@@ -53,11 +54,13 @@ struct ItemsDrawer: View {
         .animation(.snappy(duration: 0.2), value: shown.map(\.id))
     }
 
-    private func header(shown: [Item], flagged: Int, busy: Bool) -> some View {
+    private func header(shown: [Item], flagged: Int, busy: Bool, searching: Bool) -> some View {
         HStack(spacing: 8) {
             if busy || doc.isBusy(key: "sync") {
                 ProgressView().controlSize(.small)
-                Text(busy ? "Claude is reading…" : "Checking the parts still fit…")
+                Text(searching ? "Searching the web… this can take a minute"
+                     : busy ? "Claude is reading…" : "Checking the parts still fit…")
+                    .lineLimit(1)
             } else if !shown.isEmpty {
                 Text("\(shown.count) to review" + (flagged > 0 ? " · \(flagged) flagged" : ""))
             }
@@ -157,6 +160,7 @@ struct ItemRow: View {
         switch item.tag {
         case .scope: "Out of scope"
         case .voice: "Voice"
+        case .claim: "Claim"
         case nil: item.source == .sync ? "Keeps the parts in sync" : nil
         }
     }
@@ -243,6 +247,16 @@ struct ItemRow: View {
             }
             if let note = item.titleNote {
                 TitleNoteView(note: note).padding(.top, 2)
+            }
+            ForEach(item.sources ?? [], id: \.url) { s in
+                if let url = URL(string: s.url) {
+                    Link(destination: url) {
+                        Label(s.title ?? url.host() ?? s.url, systemImage: "link")
+                            .lineLimit(1)
+                    }
+                    .font(Theme.small)
+                    .help(s.url)
+                }
             }
             if let anchor = item.anchor {
                 Text("“\(anchor)”")

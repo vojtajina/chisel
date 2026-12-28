@@ -146,7 +146,7 @@ public enum ItemKind: String, Codable, Sendable {
 /// What produced an item.
 public enum ItemSource: String, Codable, Sendable {
     // The ✦ actions (`AIAction`).
-    case feedback, audience, ideas, titles, polish, simplify
+    case feedback, audience, ideas, titles, polish, simplify, claims, sources
     /// "Is it ready?"
     case ready
     /// The consistency check after another part of the piece changed.
@@ -166,6 +166,8 @@ public enum ItemSource: String, Codable, Sendable {
         case .titles: self = .titles
         case .polish: self = .polish
         case .simplify: self = .simplify
+        case .claims: self = .claims
+        case .sources: self = .sources
         }
     }
 
@@ -177,6 +179,8 @@ public enum ItemSource: String, Codable, Sendable {
         case .titles: "Suggest titles"
         case .polish: "Polish"
         case .simplify: "Simplify"
+        case .claims: "Check claims"
+        case .sources: "Find sources"
         case .ready: "Is it ready?"
         case .sync: "Keeping the parts in sync"
         case .seam: "Smoothing after an extract"
@@ -220,6 +224,19 @@ public enum ItemTag: String, Codable, Sendable {
     case scope
     /// A passage that doesn't sound like the author (judged against voice.md).
     case voice
+    /// A factual claim that's wrong, disputed or couldn't be verified (from a web check).
+    case claim
+}
+
+/// A web page Claude relied on.
+public struct Source: Codable, Hashable, Sendable {
+    public var title: String?
+    public var url: String
+
+    public init(title: String? = nil, url: String) {
+        self.title = title
+        self.url = url
+    }
 }
 
 /// The single reviewable unit: a feedback point, an idea/option, or an edit hunk.
@@ -242,6 +259,8 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
     public var tag: ItemTag?
     /// For out-of-scope feedback: the exact passage to move into a new post.
     public var passage: String?
+    /// Pages backing a claim check or a suggested link.
+    public var sources: [Source]?
     public var status: ItemStatus
     public var rejectReason: String?
     /// Claude CLI session id of this item's discussion thread.
@@ -273,6 +292,7 @@ public struct Item: Codable, Identifiable, Hashable, Sendable {
         let kind = switch tag {
         case .scope: "Out-of-scope feedback"
         case .voice: "Voice feedback"
+        case .claim: "Claim feedback"
         case nil: self.kind.label
         }
         guard let source, source.label != kind else { return kind }

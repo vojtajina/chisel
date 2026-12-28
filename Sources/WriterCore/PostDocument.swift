@@ -364,9 +364,9 @@ public final class PostDocument {
                 ItemsResponse.self,
                 prompt: Prompts.actionPrompt(action, artifact, ctx, selection: selection),
                 system: Prompts.system(ctx),
-                schema: Prompts.itemsSchema)
-            // Polish and Simplify are direct changes, never commentary.
-            let proposed = action == .polish || action == .simplify ? response.items.filter { $0.kind == .edit } : response.items
+                schema: Prompts.itemsSchema,
+                webSearch: action.usesWeb)
+            let proposed = response.items.filter(action.allows)
             let new = makeItems(proposed, defaultArtifact: artifact, parentId: nil, source: ItemSource(action))
             items.append(contentsOf: new)
             save(message: "items: \(action.rawValue) on \(artifact.rawValue) (\(new.count))")
@@ -411,6 +411,8 @@ public final class PostDocument {
                 }
             }
             if let a = item.anchor, !text(artifact).contains(a) { item.anchor = nil }
+            let sources = (p.sources ?? []).filter { $0.url.hasPrefix("http") }
+            item.sources = sources.isEmpty ? nil : sources
             return item
         }
     }

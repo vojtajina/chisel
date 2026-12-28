@@ -325,6 +325,34 @@ struct FakeClaude {
         #expect(doc.items[0].typeLabel == "Edit · Polish")
     }
 
+    @Test func checkClaimsSearchesTheWebAndKeepsOnlyLinksAndClaims() async throws {
+        let doc = try makeDoc(post: "Walking 10,000 steps halves mortality. The Eiffel Tower opened in 1889.")
+        fake.respond(#"{"items":[{"kind":"feedback","tag":"claim","text":"Studies show about 40%, not half.","anchor":"10,000 steps halves mortality","sources":[{"title":"JAMA 2020","url":"https://jamanetwork.com/x"},{"url":"not a url"}]},{"kind":"edit","text":"Official site","before":"opened in 1889","after":"[opened in 1889](https://toureiffel.paris/en)"},{"kind":"edit","text":"Reworded","before":"Walking","after":"Strolling"},{"kind":"feedback","text":"Nice post"}]}"#)
+        await doc.run(.claims, on: .post)
+        #expect(fake.argsLog.contains("--tools WebSearch,WebFetch --strict-mcp-config --allowedTools WebSearch,WebFetch"))
+        #expect(fake.lastPrompt.contains("Fact-check the body."))
+        #expect(doc.items.count == 2, "no rewording, no general feedback")
+        let claim = try #require(doc.items.first { $0.tag == .claim })
+        #expect(claim.sources == [Source(title: "JAMA 2020", url: "https://jamanetwork.com/x")])
+        #expect(claim.typeLabel == "Claim feedback · Check claims")
+        let link = try #require(doc.items.first { $0.kind == .edit })
+        doc.accept(link.id)
+        #expect(doc.text(.post).contains("[opened in 1889](https://toureiffel.paris/en)"))
+
+        // Other actions stay offline.
+        fake.respond(#"{"items":[]}"#)
+        await doc.run(.feedback, on: .post)
+        #expect(fake.argsLog.split(separator: "\n").last?.contains("--tools  --strict-mcp-config") == true)
+    }
+
+    @Test func findSourcesIsAboutTheSelection() async throws {
+        let doc = try makeDoc(post: "The Eiffel Tower opened in 1889. I love it.")
+        fake.respond(#"{"items":[{"kind":"edit","text":"Britannica","before":"opened in 1889","after":"[opened in 1889](https://britannica.com/e)"}]}"#)
+        await doc.run(.sources, on: .post, selection: "The Eiffel Tower opened in 1889.")
+        #expect(fake.lastPrompt.contains("Find sources for this passage") && fake.lastPrompt.contains("<passage>\nThe Eiffel Tower opened in 1889.\n</passage>"))
+        #expect(doc.items.count == 1 && doc.items[0].source == .sources)
+    }
+
     @Test func fixesAreAlternativesForFeedback() async throws {
         let doc = try makeDoc(post: "Walking is good. I walk every day. Mostly at night.")
         fake.respond(#"{"items":[{"kind":"feedback","tag":"voice","text":"Too vague","anchor":"Walking is good."}]}"#)
@@ -662,5 +690,27 @@ struct LiveClaudeTests {
         let fixes = doc.children(of: feedback.id).filter(\.isActive)
         for f in fixes { print("FIX:", f.text, "|", f.before ?? "", "→", f.after ?? "") }
         #expect(fixes.count >= 2 && fixes.allSatisfy { $0.status == .open })
+    }
+
+    @Test func realClaimsCheck() async throws {
+        let store = VaultStore(root: tempDir())
+        let paths = try store.createPost(name: "Live claims")
+        try VaultStore.write("""
+        # Why I walk
+
+        The Eiffel Tower was finished in 1925, the year my grandfather was born. Every morning I walk \
+        past a copy of it. The Great Wall of China is visible from space with the naked eye, my teacher \
+        told me, and I believed it for years. Walking clears my head more than coffee does.
+        """, to: paths.url(.post))
+        let doc = PostDocument(paths: paths, store: store, git: nil,
+                               runner: ClaudeRunner(claudePath: ClaudeRunner.locateClaude()))
+        let start = Date()
+        await doc.run(.claims, on: .post)
+        print("CLAIMS took", Int(Date().timeIntervalSince(start)), "s; error:", doc.lastError ?? "-")
+        for i in doc.items {
+            print("ITEM:", i.typeLabel, "|", i.text, "|", i.anchor ?? "", "|", i.before ?? "", "→", i.after ?? "")
+            for s in i.sources ?? [] { print("   SRC:", s.title ?? "", s.url) }
+        }
+        #expect(doc.items.contains { $0.tag == .claim && ($0.anchor ?? "").contains("1925") })
     }
 }

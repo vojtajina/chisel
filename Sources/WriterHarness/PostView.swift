@@ -50,9 +50,9 @@ struct PostView: View {
 
                     Menu {
                         ForEach(AIAction.allCases.filter { $0.applies(to: model.artifact) }, id: \.self) { action in
-                            let label = action == .simplify && model.editorSelection != nil
-                                ? "Simplify Selection" : action.label(for: model.artifact)
-                            Button(label) { model.run(action) }
+                            let label = model.editorSelection != nil ? action.selectionLabel : nil
+                            Button(label ?? action.label(for: model.artifact)) { model.run(action) }
+                                .disabled(action == .sources && model.editorSelection == nil)
                         }
                         Divider()
                         Button("Is It Ready?") { model.checkReadiness() }

@@ -16,6 +16,7 @@ public struct ProposedItem: Codable, Hashable, Sendable {
     public var note: TitleNote?
     public var tag: ItemTag?
     public var passage: String?
+    public var sources: [Source]?
 
     public init(kind: ItemKind, artifact: Artifact? = nil, text: String, anchor: String? = nil, before: String? = nil,
                 after: String? = nil, tag: ItemTag? = nil, passage: String? = nil) {
@@ -93,15 +94,19 @@ public struct ClaudeRunner: Sendable {
         prompt: String,
         system: String,
         schema: String,
-        resume: String? = nil
+        resume: String? = nil,
+        webSearch: Bool = false
     ) async throws -> (sessionId: String, value: T) {
+        // No tools by default: one fast turn that can't touch anything. Web search only where asked for.
+        let tools = webSearch ? "WebSearch,WebFetch" : ""
         var args = ["-p", "--output-format", "json", "--json-schema", schema,
-                    "--system-prompt", system, "--tools", "", "--strict-mcp-config"]
+                    "--system-prompt", system, "--tools", tools, "--strict-mcp-config"]
+        if webSearch { args += ["--allowedTools", tools] }
         if let model, !model.isEmpty { args += ["--model", model] }
         if let resume { args += ["--resume", resume] }
 
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-        Log.write("claude: \(T.self), prompt \(prompt.count) chars, system \(system.count)\(resume.map { ", resume \($0)" } ?? "")")
+        Log.write("claude: \(T.self), prompt \(prompt.count) chars, system \(system.count)\(webSearch ? ", web" : "")\(resume.map { ", resume \($0)" } ?? "")")
         do {
             let data = try await Self.exec(claudePath, args, stdin: prompt, cwd: workDir)
             return try Self.decode(type, from: data)

@@ -77,6 +77,10 @@ struct AppCommands: Commands {
             Button("Polish") { model.run(.polish) }
                 .keyboardShortcut("p", modifiers: [.command, .shift])
             Button("Simplify") { model.run(.simplify) }
+            Button("Check Claims") { model.run(.claims) }
+                .keyboardShortcut("k", modifiers: [.command, .shift])
+            Button("Find Sources for Selection") { model.run(.sources) }
+                .disabled(model.editorSelection == nil)
             Button("Is It Ready?") { model.checkReadiness() }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
             Divider()

@@ -2,6 +2,37 @@ import Foundation
 
 public enum AIAction: String, CaseIterable, Sendable {
     case feedback, audience, ideas, titles, polish, simplify
+    /// Fact-checks the body (or a selection) on the web.
+    case claims
+    /// Finds sources for the selected passage on the web and links them.
+    case sources
+
+    /// Searches the web; much slower than the rest.
+    public var usesWeb: Bool { self == .claims || self == .sources }
+
+    /// Works on the passage selected in the editor, if any (`sources` needs one).
+    public var usesSelection: Bool { self == .simplify || usesWeb }
+
+    /// What this action may produce: Polish and Simplify only edits; the web actions only links and
+    /// claim feedback.
+    func allows(_ p: ProposedItem) -> Bool {
+        switch self {
+        case .polish, .simplify: p.kind == .edit
+        case .claims, .sources:
+            p.kind == .edit ? (p.after ?? "").contains("](http") : p.kind == .feedback && p.tag == .claim
+        default: true
+        }
+    }
+
+    /// The menu label when text is selected in the editor.
+    public var selectionLabel: String? {
+        switch self {
+        case .simplify: "Simplify Selection"
+        case .claims: "Check Claims in Selection"
+        case .sources: "Find Sources for Selection"
+        default: nil
+        }
+    }
 
     public func label(for artifact: Artifact) -> String {
         switch (self, artifact) {
@@ -14,6 +45,8 @@ public enum AIAction: String, CaseIterable, Sendable {
         case (.ideas, .title), (.titles, _): "Suggest titles"
         case (.polish, _): "Polish"
         case (.simplify, _): "Simplify"
+        case (.claims, _): "Check Claims"
+        case (.sources, _): "Find Sources"
         }
     }
 
@@ -23,6 +56,7 @@ public enum AIAction: String, CaseIterable, Sendable {
         case .feedback: true
         case .audience: artifact != .outline  // an outline is for the author, not readers
         case .ideas, .polish, .simplify: artifact != .title
+        case .claims, .sources: artifact == .post
         }
     }
 }
@@ -57,7 +91,9 @@ public enum Prompts {
     "before":{"type":"string"},"after":{"type":"string"},\
     "note":{"type":"object","properties":{"good":{"type":"string"},"bad":{"type":"string"},\
     "perceived":{"type":"string"}}},\
-    "tag":{"type":"string","enum":["scope","voice"]},"passage":{"type":"string"}},\
+    "tag":{"type":"string","enum":["scope","voice","claim"]},"passage":{"type":"string"},\
+    "sources":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},\
+    "url":{"type":"string"}},"required":["url"]}}},\
     "required":["kind","text"]}
     """
 
@@ -129,7 +165,10 @@ public enum Prompts {
         paragraphs, copied character-for-character from the body, occurring exactly once.
         - "voice": a passage that doesn't sound like the author as described above (generic, \
         corporate, hype, or AI-sounding phrasing included). "anchor" quotes it.
-        Never use these tags for anything else.
+        - "claim": a factual claim that is wrong, outdated, disputed or couldn't be verified. "anchor" \
+        quotes it; "sources" lists the pages you relied on.
+        Never use these tags for anything else. "sources" (title and url) is only for pages you \
+        actually found with web search; never make up a URL.
         Never repeat or rephrase items the author already rejected, and respect their reasons.
         """
     }
@@ -235,6 +274,32 @@ public enum Prompts {
             only. Don't change meaning, voice, or structure. One edit item per distinct fix, targeting \
             "\(artifact.rawValue)". If there's nothing to fix, return no items.
             """
+        case (.claims, _):
+            let scope = selection.map { "this passage of the body:\n<passage>\n\($0)\n</passage>\n" } ?? "the body."
+            return """
+            Fact-check \(scope)
+            Find the checkable factual claims: numbers, dates, quotes, attributions, research findings, \
+            named facts. Skip opinions, arguments, predictions and the author's own experience. Verify \
+            each with web search, then report only what needs the author:
+            - wrong, outdated or disputed: a feedback item tagged "claim", anchored to it, saying in one \
+            or two sentences what's off and what the sources say;
+            - couldn't verify: a feedback item tagged "claim", anchored to it, saying so briefly;
+            - correct but not linked: a link to the best source.
+            \(linkRule)
+            If everything checks out and is linked, return no items.
+            """
+        case (.sources, _):
+            return """
+            Find sources for this passage of the body:
+            <passage>
+            \(selection ?? "")
+            </passage>
+            Search the web for the best sources for what it says. Return 1–3 links, each on a different \
+            phrase inside the passage.
+            \(linkRule)
+            If what it says is wrong or unsupported, return a feedback item tagged "claim" instead, \
+            anchored to it, saying what the sources say.
+            """
         case (.simplify, _):
             let scope = selection.map {
                 "only this passage of the \(artifact.longLabel) (leave everything outside it untouched):\n<passage>\n\($0)\n</passage>\n"
@@ -248,6 +313,13 @@ public enum Prompts {
             """
         }
     }
+
+    static let linkRule = """
+    A link is an edit that wraps an exact short phrase of the body in an inline markdown link without \
+    changing its words: "before" the phrase (occurring exactly once, not already inside a link), \
+    "after" "[phrase](url)", "text" the source's name, "sources" that page. Prefer primary sources (the \
+    study, the official page, the original quote) over articles about them.
+    """
 
     /// Asks feedback to point out real detours from the core message.
     static let scopeRule = """
@@ -383,7 +455,8 @@ public enum Prompts {
 
     /// Asks for alternative edits that each resolve a feedback item on their own.
     public static func fixesPrompt(_ item: Item, _ ctx: PostContext) -> String {
-        let anchor = item.anchor.map { "\nReferring to: \"\($0)\"" } ?? ""
+        var anchor = item.anchor.map { "\nReferring to: \"\($0)\"" } ?? ""
+        for s in item.sources ?? [] { anchor += "\nSource: \(s.title.map { "\($0) " } ?? "")\(s.url)" }
         return context(ctx) + """
 
         <feedback>

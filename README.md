@@ -78,17 +78,30 @@ Everything in the side panel is an **item**. There are five kinds:
 | **Title** | A title candidate with a quick take (works, risky, how it reads) | Sets post.md's `# H1` |
 | **Discussion** | A conversation you started from the chat box | Closes it |
 
-Feedback can carry a tag: **Out of scope** (a detour that could be its own post, see below) or
-**Voice** (doesn't sound like you, judged against voice.md).
+Feedback can carry a tag: **Out of scope** (a detour that could be its own post, see below),
+**Voice** (doesn't sound like you, judged against voice.md) or **Claim** (a fact that's wrong,
+disputed or unverifiable, with the sources Claude found).
 
 Each item also records where it came from: a ✦ action (Feedback, Audience feedback, Ideas, Suggest
-titles, Polish, Simplify), **Is it ready?**, the sync check, the seam fix after an extract, a
+titles, Polish, Simplify, Check claims, Find sources), **Is it ready?**, the sync check, the seam fix after an extract, a
 discussion, or **Suggest fixes**. Hover an item to see its kind and source. Polish and Simplify only
 ever produce edits.
 
 **Suggest fixes** (the wand icon on feedback) asks Claude for three alternative edits that each resolve the
 feedback on their own. They appear under it; hover one to preview it, apply it, and the other two are
 dismissed and the feedback is done. Click the wand again for three different ones.
+
+### Checking facts
+
+Claude normally works offline: it sees only your post and context. Two actions on the Body search
+the web, and are slower for it (around half a minute, sometimes more):
+
+- **Check Claims** (✦ menu, ⇧⌘K; the whole body, or the selection) checks numbers, dates, quotes and
+  named facts, never your opinions or experience. A claim that's wrong, disputed or unverifiable
+  becomes **Claim** feedback with its sources; one that's right but unlinked gets an edit that adds
+  an inline link, `[phrase](url)`, without changing your words. Everything fine: nothing to review.
+- **Find Sources for Selection** proposes up to three links for the selected passage, or Claim
+  feedback if the sources disagree with it.
 
 On any item you can:
 
@@ -152,6 +165,7 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 | ⌘1–⌘5 | Core / Outline / Body / Title / Blurb |
 | ⇧⌘F, ⇧⌘A, ⇧⌘I, ⇧⌘T, ⇧⌘P | Feedback, Audience feedback, Ideas/Suggest, Suggest titles, Polish |
 | ⇧⌘R | Is it ready? |
+| ⇧⌘K | Check claims |
 | ⇧⌘M | Flag / unflag the selected item |
 | ⌘I | Toggle items drawer |
 | ⇧⌘E | Open current tab in Obsidian |
