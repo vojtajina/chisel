@@ -66,6 +66,10 @@ Each post is a folder in its persona's folder, `<vault>/Writing/<Persona>/`:
   meta.json  items.json  threads/<id>.md         # Chisel's metadata
 ```
 
+A new post gets a working name (from its title, or from Claude once there's enough text), and its
+folder is named `yyyy-MM-dd-<name>`. When you change the title, the name and folder follow it a
+couple of seconds after you stop typing. You can still rename the post from the toolbar.
+
 ### Items
 
 Everything in the side panel is an **item**. There are five kinds:
@@ -128,7 +132,7 @@ message, it offers both directions: update the core, or bring the body back. Not
 apply a proposal; ⌘Z or History reverts one you applied.
 
 Checks run when you switch tabs, after you apply a change, and after 10 seconds without typing.
-Tabs with proposed changes waiting show a small blue count.
+Tabs with anything waiting for you show a small blue dot.
 
 ### Getting to done
 

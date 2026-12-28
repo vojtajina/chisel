@@ -47,6 +47,24 @@ struct FakeClaude {
                             runner: ClaudeRunner(claudePath: fake.path, workDir: fake.dir))
     }
 
+    @Test func nameFollowsTitleChangesAfterAPause() async throws {
+        let doc = try makeDoc(post: "# Old title\n\nBody.")
+        doc.autoNames = true
+        doc.titleRenameDelay = .milliseconds(50)
+        doc.rename(to: "My own name")
+        // Opening or renaming doesn't touch the name; changing the title does, once typing pauses.
+        doc.setText("New", for: .title)
+        doc.setText("New title", for: .title)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(doc.meta.name == "New title")
+        #expect(doc.paths.name.hasSuffix("-new-title"))
+        #expect(FileManager.default.fileExists(atPath: doc.paths.url(.post).path))
+        // An H1 edited in the body counts too.
+        doc.setText("# Walking at night\n\nBody.", for: .post)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(doc.meta.name == "Walking at night")
+    }
+
     @Test func renameMovesFolderAndKeepsHistory() async throws {
         let paths = try store.createPost(date: ISO8601DateFormatter().date(from: "2026-11-28T12:00:00Z")!)
         let doc = PostDocument(paths: paths, store: store, git: git,

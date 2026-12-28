@@ -114,7 +114,7 @@ private struct TabButton: View {
                 .background(Capsule().fill(Color.primary.opacity(selected ? 0.1 : (hovering ? 0.06 : 0))))
                 // Something waiting on this tab: a blue dot, like an unread message.
                 .overlay(alignment: .topTrailing) {
-                    if waiting > 0 && !selected {
+                    if waiting > 0 {
                         Circle().fill(Theme.badge).frame(width: 6, height: 6).offset(x: -3, y: 2)
                     }
                 }

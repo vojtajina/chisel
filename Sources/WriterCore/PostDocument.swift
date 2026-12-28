@@ -10,7 +10,7 @@ public final class PostDocument {
     public var git: GitHistory?
     public var runner: ClaudeRunner
 
-    public private(set) var texts: [Artifact: String] = [:]
+    public private(set) var texts: [Artifact: String] = [:] { didSet { followTitle() } }
     public private(set) var notes = ""
     public private(set) var meta: PostMeta
     public private(set) var items: [Item] = []
@@ -31,6 +31,10 @@ public final class PostDocument {
     /// Name the post automatically once it has enough content (the app turns this on).
     @ObservationIgnored public var autoNames = false
     @ObservationIgnored private var autoNameTried = false
+    /// The title the name last followed (nil until loaded). A new title renames the post after a pause.
+    @ObservationIgnored private var followedTitle: String?
+    @ObservationIgnored private var titleRename: Task<Void, Never>?
+    @ObservationIgnored public var titleRenameDelay: Duration = .seconds(2)
     /// Check consistency automatically after idle typing and applied changes (the app turns this on).
     @ObservationIgnored public var autoSync = false
     @ObservationIgnored public var syncIdleDelay: Duration = .seconds(10)
@@ -48,6 +52,7 @@ public final class PostDocument {
         self.runner = runner
         self.meta = VaultStore.readJSON(PostMeta.self, from: paths.meta) ?? PostMeta()
         reload()
+        followedTitle = currentTitleName
         if meta.syncBaseline == nil {
             // Start tracking from what's there now; written with the next save.
             meta.syncBaseline = Readiness.basis(Sync.artifacts, texts)
@@ -319,6 +324,26 @@ public final class PostDocument {
         }
         save(message: "rename: \(Self.short(name))", extra: moved)
     }
+
+    /// When the title changes (Title tab, the Body's H1, an accepted title, Obsidian), the post's name
+    /// and folder follow, once the author pauses.
+    private func followTitle() {
+        let title = currentTitleName
+        guard let followed = followedTitle else { followedTitle = title; return }
+        guard autoNames, title != followed else { return }
+        followedTitle = title
+        titleRename?.cancel()
+        guard !title.isEmpty else { return }
+        let delay = titleRenameDelay
+        titleRename = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            Log.write("title changed: renaming post")
+            self.rename(to: title)
+        }
+    }
+
+    private var currentTitleName: String { PostName.clean(PostTitle.extract(texts[.post, default: ""]) ?? "") }
 
     /// Once there's enough to go on, names an untitled post: from its H1 if it has one, else by asking Claude.
     public func autoNameIfReady() {
