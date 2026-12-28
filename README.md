@@ -157,6 +157,15 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 | ⇧⌘E | Open current tab in Obsidian |
 | ⌘N / ⌘O | New / open post |
 
+## Debug log
+
+Chisel keeps a plain-text log at `~/Library/Logs/Chisel/chisel.log` (Help › Show Debug Log). It
+records what happened, with times: tabs, opened posts, item actions, Claude calls with how long they
+took, git and other subprocesses, files changed on disk, errors shown. Your text isn't logged, only
+short item summaries. When the main thread stops responding, a watchdog logs `HANG`, and after 3
+seconds it saves every thread's stack to `hang-<time>.txt` next to the log. The log rolls over at 5 MB
+and keeps one previous file.
+
 ## Icon
 
 `Resources/Chisel-final.png` is the 1024px master. `scripts/make-icon.sh` fits it to the macOS icon

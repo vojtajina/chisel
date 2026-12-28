@@ -17,8 +17,15 @@ public final class PostDocument {
     /// Loaded thread transcripts, keyed by item id.
     public private(set) var threads: [String: [ThreadMessage]] = [:]
     /// Keys of running Claude calls: "feedback.post", "thread.<id>", "regen.<id>".
-    public private(set) var busy: Set<String> = []
-    public var lastError: String?
+    public private(set) var busy: Set<String> = [] {
+        didSet {
+            for k in busy.subtracting(oldValue) { Log.write("start \(k)") }
+            for k in oldValue.subtracting(busy) { Log.write("end \(k)") }
+        }
+    }
+    public var lastError: String? {
+        didSet { if let lastError, lastError != oldValue { Log.write("error shown: \(lastError)") } }
+    }
     /// Called when a run produced new items for an artifact.
     @ObservationIgnored public var onNewItems: ((Artifact) -> Void)?
     /// Name the post automatically once it has enough content (the app turns this on).
@@ -54,7 +61,10 @@ public final class PostDocument {
     public func reload() {
         for a in Artifact.allCases where a != .title {
             let t = VaultStore.read(paths.url(a))
-            if texts[a] != t { texts[a] = t }
+            if texts[a] != t {
+                Log.write("reload \(a.rawValue) from disk (\(texts[a]?.count ?? 0) → \(t.count) chars)")
+                texts[a] = t
+            }
         }
         // Keep what's being typed in the Title tab (e.g. a trailing space) unless the H1 really changed.
         let h1 = PostTitle.extract(texts[.post, default: ""]) ?? ""
@@ -832,6 +842,7 @@ public final class PostDocument {
     /// debounced "edits" commit like changes made in Obsidian.
     public func setText(_ text: String, for a: Artifact) {
         guard text != texts[a, default: ""] else { return }
+        Log.write("typed in \(a.rawValue) (\(text.count) chars)")
         do {
             try writeText(text, to: a)
             revalidateEdits()
@@ -861,6 +872,7 @@ public final class PostDocument {
 
     /// Persists items + meta and commits them together with any touched files.
     private func save(message: String, artifacts: [Artifact] = [], extra: [URL] = []) {
+        Log.write("doc: \(message)")
         meta.updatedAt = Date()
         do {
             try VaultStore.writeJSON(items, to: paths.items)

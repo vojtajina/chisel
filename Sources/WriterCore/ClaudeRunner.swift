@@ -101,8 +101,14 @@ public struct ClaudeRunner: Sendable {
         if let resume { args += ["--resume", resume] }
 
         try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
-        let data = try await Self.exec(claudePath, args, stdin: prompt, cwd: workDir)
-        return try Self.decode(type, from: data)
+        Log.write("claude: \(T.self), prompt \(prompt.count) chars, system \(system.count)\(resume.map { ", resume \($0)" } ?? "")")
+        do {
+            let data = try await Self.exec(claudePath, args, stdin: prompt, cwd: workDir)
+            return try Self.decode(type, from: data)
+        } catch {
+            Log.write("claude failed: \(error.localizedDescription)")
+            throw error
+        }
     }
 
     static func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> (sessionId: String, value: T) {

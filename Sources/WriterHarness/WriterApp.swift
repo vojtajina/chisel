@@ -9,6 +9,7 @@ struct WriterApp: App {
     init() {
         // Lets `swift run` behave like a normal app (dock icon, focus).
         NSApplication.shared.setActivationPolicy(.regular)
+        Log.start()
         // Hover descriptions appear after a second instead of AppKit's default ~3.
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 1000])
         DispatchQueue.main.async { NSApplication.shared.activate(ignoringOtherApps: true) }
@@ -88,6 +89,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("e", modifiers: [.command, .shift])
             Button("Show Items") { model.showItems.toggle() }
                 .keyboardShortcut("i")
+        }
+        CommandGroup(after: .help) {
+            Button("Show Debug Log") {
+                Log.flush()
+                NSWorkspace.shared.activateFileViewerSelecting([Log.file])
+            }
         }
     }
 }

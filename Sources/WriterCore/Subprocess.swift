@@ -30,8 +30,14 @@ enum Subprocess {
         p.standardInput = stdin == nil ? FileHandle.nullDevice : inHandle
         p.standardOutput = outHandle
         p.standardError = errHandle
+        let name = URL(fileURLWithPath: path).lastPathComponent
+        // Claude's arguments are long schemas and prompts; ClaudeRunner logs what matters.
+        let shown = name == "claude" ? "" : " " + args.prefix(4).map { String($0.prefix(40)) }.joined(separator: " ")
+        let started = Date()
+        Log.write("exec \(name)\(shown)")
         try p.run()
         p.waitUntilExit()
+        Log.write(String(format: "exit \(name) %d after %.2fs", p.terminationStatus, Date().timeIntervalSince(started)))
         return (p.terminationStatus, (try? Data(contentsOf: outURL)) ?? Data(), (try? Data(contentsOf: errURL)) ?? Data())
     }
 }

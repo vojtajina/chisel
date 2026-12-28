@@ -139,7 +139,11 @@ struct WriterTextView: NSViewRepresentable {
             let disk = parent.doc.text(parent.artifact)
             guard disk != saved else { return }
             defer { saved = disk }
-            guard tv.string == saved else { return }
+            guard tv.string == saved else {
+                Log.write("editor: \(parent.artifact.rawValue) changed on disk while typing; keeping the typed text")
+                return
+            }
+            Log.write("editor: adopt \(parent.artifact.rawValue) from disk (\(tv.string.count) → \(disk.count) chars)")
             let old = tv.string as NSString, new = disk as NSString
             var prefix = 0
             while prefix < old.length, prefix < new.length,
@@ -177,7 +181,10 @@ struct WriterTextView: NSViewRepresentable {
             guard let tv = textView, let storage = tv.textStorage, let clip = tv.enclosingScrollView?.contentView,
                   tv.string == saved else { return }
             let before = item.before ?? "", after = item.after ?? ""
-            guard DiffEngine.canApply(before: before, to: tv.string) else { return }
+            guard DiffEngine.canApply(before: before, to: tv.string) else {
+                Log.write("editor: can't preview \(item.id.prefix(8)), its text isn't in the editor")
+                return
+            }
             let range = before.isEmpty ? NSRange(location: 0, length: 0) : (tv.string as NSString).range(of: before)
 
             beforePreview = (tv.selectedRanges, clip.bounds.origin)

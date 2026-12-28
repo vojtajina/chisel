@@ -18,20 +18,24 @@ final class AppModel {
     var doc: PostDocument?
     var artifact: Artifact = .post {
         // Leaving a tab is a natural point to check the others still fit.
-        didSet { if oldValue != artifact, let doc { Task { await doc.checkSync() } } }
+        didSet {
+            guard oldValue != artifact else { return }
+            Log.write("tab \(artifact.rawValue)")
+            if let doc { Task { await doc.checkSync() } }
+        }
     }
     var showItems = false
     var selectedItemId: String?
     /// Bumped to ask the editor to scroll to the selected item's text (again, even if already selected).
     var revealRequest = 0
     /// The edit hovered in the side panel, previewed as a diff in the editor.
-    var previewItemId: String?
+    var previewItemId: String? { didSet { if previewItemId != oldValue { Log.write("preview \(previewItemId ?? "off")") } } }
     /// Text currently selected in the main editor (nil when nothing is selected).
     var editorSelection: String?
     var askGitInit = false
     /// Unsent reply text per thread (item id).
     var drafts: [String: String] = [:]
-    var notice: String?
+    var notice: String? { didSet { if let notice { Log.write("notice: \(notice)") } } }
     /// A post the notice offers to open (e.g. one just extracted).
     var noticePost: URL?
 
@@ -49,6 +53,8 @@ final class AppModel {
         claudeModel = defaults.string(forKey: "claudeModel") ?? ""
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.git?.commitAllSync(message: "edits") }
+            Log.write("quit")
+            Log.flush()
         }
     }
 
@@ -71,6 +77,7 @@ final class AppModel {
     func start() {
         guard !started, let base = baseStore else { return }
         started = true
+        Log.write("vault \(base.root.path)")
         setUpHistory(base)
         watcher = FileWatcher(path: base.root.path) { [weak self] paths in
             MainActor.assumeIsolated { self?.filesChanged(paths) }
@@ -96,6 +103,7 @@ final class AppModel {
     /// Switches to another persona: its posts, voice and audience.
     func switchPersona(_ name: String) {
         guard name != persona, personas.contains(name) else { return }
+        Log.write("persona \(name)")
         discardIfPristine()
         persona = name
         restart()
@@ -182,6 +190,8 @@ final class AppModel {
     private func filesChanged(_ paths: [String]) {
         let relevant = paths.filter { !$0.contains("/.git/") && !$0.hasSuffix("/.git") }
         guard !relevant.isEmpty else { return }
+        Log.write("files changed: \(relevant.prefix(3).map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ", "))"
+                  + (relevant.count > 3 ? " +\(relevant.count - 3)" : ""))
         if let doc, relevant.contains(where: { $0.hasPrefix(doc.paths.folder.path) }) {
             doc.reload()
         }
@@ -213,6 +223,7 @@ final class AppModel {
         if let doc, doc.paths.folder == PostPaths(folder: folder).folder { return }
         noticePost = nil
         discardIfPristine()
+        Log.write("open post \(folder.lastPathComponent)")
         let d = PostDocument(paths: PostPaths(folder: folder), store: store, git: git, runner: runner)
         d.onNewItems = { [weak self] a in
             guard let self else { return }
