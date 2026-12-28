@@ -162,6 +162,15 @@ proposes a small edit for you to apply.
 
 Edits made in Obsidian are picked up live. Pending AI edits whose text you've changed are marked stale and can be regenerated.
 
+## Publishing
+
+**Copy for Substack** (clipboard button next to Open in Obsidian, ⇧⌘C) copies the body as formatted
+text, without the `# H1`: paste it into Substack's editor. On the Title tab it copies just the title, for Substack's title
+field. Every line becomes its own paragraph, as if you'd pressed Return in Substack.
+Headings, bold, italic, links, lists, quotes, code and images come through. Obsidian links become
+plain text, and comments and embeds are dropped. Substack has no tables, so a table pastes as plain
+text (you'll get a warning). Substack has no publishing API; this is the reliable route.
+
 ## Shortcuts
 
 | | |
@@ -173,6 +182,7 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 | ⇧⌘M | Flag / unflag the selected item |
 | ⌘I | Toggle items drawer |
 | ⇧⌘E | Open current tab in Obsidian |
+| ⇧⌘C | Copy for Substack |
 | ⌘N / ⌘O | New / open post |
 
 ## Debug log

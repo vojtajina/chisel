@@ -40,6 +40,13 @@ struct PostView: View {
                     }
                     .help("Open in Obsidian (⇧⌘E)")
 
+                    Button { model.copyForSubstack() } label: {
+                        Image(systemName: "doc.on.clipboard")
+                    }
+                    .help(model.artifact == .title ? "Copy the title for Substack's title field (⇧⌘C)"
+                          : "Copy for Substack: the body as formatted text, without the title (⇧⌘C)")
+                    .disabled(model.artifact == .title ? doc.isEmpty(.title) : doc.isEmpty(.post))
+
                     Button { showHistory.toggle() } label: {
                         Image(systemName: "clock.arrow.circlepath")
                     }

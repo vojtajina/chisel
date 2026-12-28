@@ -331,6 +331,40 @@ final class AppModel {
         revealRequest += 1
     }
 
+    /// Puts the body on the clipboard as HTML (Substack's editor renders pasted HTML, not markdown),
+    /// with the markdown as plain text for apps that don't take HTML. The title goes in Substack's own
+    /// field, so on the Title tab this copies just the title.
+    func copyForSubstack() {
+        guard let doc else { return }
+        if artifact == .title {
+            let title = PostTitle.clean(doc.text(.title))
+            guard !title.isEmpty else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(title, forType: .string)
+            flash("Title copied.")
+            return
+        }
+        let r = MarkdownHTML.forSubstack(post: doc.text(.post))
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(r.html, forType: .html)
+        pb.setString(r.markdown, forType: .string)
+        Log.write("copy for substack (\(r.html.count) chars html)")
+        flash(r.hasTable ? "Copied. Substack doesn't support tables: they'll paste as plain text."
+                         : "Copied. Paste it into Substack's editor; the title goes in its own field.",
+              seconds: r.hasTable ? 8 : 3)
+    }
+
+    /// A notice that goes away by itself.
+    private func flash(_ message: String, seconds: Int = 3) {
+        noticePost = nil
+        notice = message
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if notice == message { notice = nil }
+        }
+    }
+
     func openInObsidian(_ a: Artifact? = nil) {
         guard let doc else { return }
         let url = doc.paths.url(a ?? artifact)

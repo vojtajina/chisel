@@ -330,3 +330,47 @@ func tempDir() -> URL {
         #expect(PostDocument.cut("Start.", from: "Start.\n\nEnd.\n") == "End.\n")
     }
 }
+
+@Suite struct MarkdownHTMLTests {
+    @Test func substackBodyDropsTitleAndRendersBlocks() {
+        let post = """
+        # My title
+
+        Intro with **bold**, *italic*, `a<b`, ~~old~~ and [a link](https://ex.com/a_b?x=1&y=2).
+        Same paragraph.
+
+        ## Section
+
+        - one
+        - two [[Note|alias]] and [[Plain]]
+
+        1. first
+        2. second
+
+        > quoted *line*
+
+        ```
+        let x = 1 < 2
+        ```
+
+        ---
+
+        ![[embed.png]] %%private note%% snake_case_word stays.
+        """
+        let r = MarkdownHTML.forSubstack(post: post)
+        #expect(!r.html.contains("My title") && !r.markdown.contains("# My title"))
+        #expect(r.html.hasPrefix("<meta charset=\"utf-8\">"))
+        #expect(r.html.contains("<pre><code>let x = 1 &lt; 2</code></pre>"))
+        #expect(r.html.contains("<p>Intro with <strong>bold</strong>, <em>italic</em>, <code>a&lt;b</code>, <s>old</s> and <a href=\"https://ex.com/a_b?x=1&amp;y=2\">a link</a>.</p>\n<p>Same paragraph.</p>"), "every line is a paragraph")
+        #expect(r.html.contains("<h2>Section</h2>"))
+        #expect(r.html.contains("<ul><li>one</li><li>two alias and Plain</li></ul>"))
+        #expect(r.html.contains("<ol><li>first</li><li>second</li></ol>"))
+        #expect(r.html.contains("<blockquote><p>quoted <em>line</em></p></blockquote>"))
+        #expect(r.html.contains("<pre><code>let x = 1 &lt; 2</code></pre>"))
+        #expect(r.html.contains("<hr>"))
+        #expect(r.html.contains("<p>snake_case_word stays.</p>"))
+        #expect(!r.markdown.contains("private note") && !r.markdown.contains("[["))
+        #expect(!r.hasTable)
+        #expect(MarkdownHTML.forSubstack(post: "| a | b |\n|---|---|\n| 1 | 2 |").hasTable)
+    }
+}

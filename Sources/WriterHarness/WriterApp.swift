@@ -91,6 +91,9 @@ struct AppCommands: Commands {
             Divider()
             Button("Open in Obsidian") { model.openInObsidian() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+            Button("Copy for Substack") { model.copyForSubstack() }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+                .disabled(model.doc?.isEmpty(.post) ?? true)
             Button("Show Items") { model.showItems.toggle() }
                 .keyboardShortcut("i")
         }
