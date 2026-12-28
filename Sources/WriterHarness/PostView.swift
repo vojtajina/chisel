@@ -4,7 +4,6 @@ import WriterCore
 struct PostView: View {
     @Environment(AppModel.self) private var model
     let doc: PostDocument
-    @State private var showHistory = false
 
     var body: some View {
         @Bindable var model = model
@@ -24,17 +23,17 @@ struct PostView: View {
             .navigationTitle(doc.displayTitle)
             .toolbar(removing: .title)  // replaced by the clickable post switcher
             .toolbar {
-                ToolbarItemGroup(placement: .navigation) {
-                    Button { model.newPost() } label: {
-                        Image(systemName: "square.and.pencil")
-                    }
-                    .help("New Post (⌘N)")
+                ToolbarItem(placement: .navigation) {
                     PostSwitcher(doc: doc)
                 }
                 ToolbarItem(placement: .principal) {
                     ArtifactTabs(doc: doc)
                 }
-                ToolbarItemGroup(placement: .primaryAction) {
+                // About the whole tab, not the side panel: next to the tabs, in their own container.
+                if #available(macOS 26.0, *) {
+                    ToolbarSpacer(.fixed, placement: .principal)
+                }
+                ToolbarItemGroup(placement: .principal) {
                     Button { model.openInObsidian() } label: {
                         Image(systemName: "arrow.up.forward.app")
                     }
@@ -46,44 +45,30 @@ struct PostView: View {
                     .help(model.artifact == .title ? "Copy the title for Substack's title field (⇧⌘C)"
                           : "Copy for Substack: the body as formatted text, without the title (⇧⌘C)")
                     .disabled(model.artifact == .title ? doc.isEmpty(.title) : doc.isEmpty(.post))
-
-                    Button { showHistory.toggle() } label: {
-                        Image(systemName: "clock.arrow.circlepath")
+                }
+                // The side panel's two views. Clicking the one that's showing hides the panel.
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 0) {
+                        sidebarTab(.review, icon: "text.bubble", label: "Review: actions and what's waiting (⌘I)",
+                                   badge: doc.activeCount(model.artifact) > 0)
+                        sidebarTab(.history, icon: "clock.arrow.circlepath",
+                                   label: "History of this \(model.artifact.longLabel)", badge: false)
                     }
-                    .help("History of this \(model.artifact.longLabel)")
-                    .popover(isPresented: $showHistory, arrowEdge: .bottom) {
-                        HistoryPopover(doc: doc, artifact: model.artifact)
-                    }
-
-                    Menu {
-                        ForEach(AIAction.allCases.filter { $0.applies(to: model.artifact) }, id: \.self) { action in
-                            let label = model.editorSelection != nil ? action.selectionLabel : nil
-                            Button(label ?? action.label(for: model.artifact)) { model.run(action) }
-                                .disabled(action == .sources && model.editorSelection == nil)
-                        }
-                        Divider()
-                        Button("Is It Ready?") { model.checkReadiness() }
-                    } label: {
-                        if doc.isBusy(model.artifact) || doc.isBusy(key: "ready") {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "sparkles")
-                        }
-                    }
-                    .help("Ask Claude")
-
-                    Button { model.showItems.toggle() } label: {
-                        let count = doc.activeCount(model.artifact)
-                        Image(systemName: "sidebar.right")
-                            .overlay(alignment: .topTrailing) {
-                                if count > 0 && !model.showItems {
-                                    Circle().fill(Theme.badge).frame(width: 6, height: 6).offset(x: 4, y: -3)
-                                }
-                            }
-                    }
-                    .help("Feedback, ideas & edits (⌘I)")
+                    .padding(.horizontal, 2)
                 }
             }
+    }
+}
+
+extension PostView {
+    /// Shows that view of the side panel; clicking the one already showing hides the panel.
+    private func sidebarTab(_ tab: SidebarTab, icon: String, label: String, badge: Bool) -> some View {
+        let showing = model.showItems && model.sidebarTab == tab
+        return ToolbarTab(selected: showing, badge: badge && !showing, help: label) {
+            if showing { model.showItems = false } else { model.sidebarTab = tab; model.showItems = true }
+        } label: {
+            Image(systemName: icon)
+        }
     }
 }
 
@@ -101,27 +86,26 @@ struct ArtifactTabs: View {
     }
 }
 
-private struct TabButton: View {
-    @Environment(AppModel.self) private var model
-    let doc: PostDocument
-    let artifact: Artifact
+/// A tab in the toolbar (the post's parts, the side panel's views): a soft grey pill when selected,
+/// no color, so the blue "something's waiting" dot is the only thing that stands out.
+struct ToolbarTab<Label: View>: View {
+    let selected: Bool
+    var badge = false
+    var help = ""
+    let action: () -> Void
+    @ViewBuilder let label: Label
     @State private var hovering = false
 
     var body: some View {
-        let selected = model.artifact == artifact
-        let waiting = doc.activeCount(artifact)
-        let proposals = doc.proposalCount(artifact)
-        let flagged = doc.flaggedCount(artifact)
-        Button { model.artifact = artifact } label: {
-            Text(artifact.label)
+        Button(action: action) {
+            label
                 .font(Theme.font)
                 .foregroundStyle(selected ? .primary : .secondary)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
                 .background(Capsule().fill(Color.primary.opacity(selected ? 0.1 : (hovering ? 0.06 : 0))))
-                // Something waiting on this tab: a blue dot, like an unread message.
                 .overlay(alignment: .topTrailing) {
-                    if waiting > 0 {
+                    if badge {
                         Circle().fill(Theme.badge).frame(width: 6, height: 6).offset(x: -3, y: 2)
                     }
                 }
@@ -130,7 +114,24 @@ private struct TabButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .help(Self.help(waiting: waiting, proposals: proposals, flagged: flagged))
+        .help(help)
+    }
+}
+
+private struct TabButton: View {
+    @Environment(AppModel.self) private var model
+    let doc: PostDocument
+    let artifact: Artifact
+
+    var body: some View {
+        let waiting = doc.activeCount(artifact)
+        ToolbarTab(selected: model.artifact == artifact, badge: waiting > 0,
+                   help: Self.help(waiting: waiting, proposals: doc.proposalCount(artifact),
+                                   flagged: doc.flaggedCount(artifact))) {
+            model.artifact = artifact
+        } label: {
+            Text(artifact.label)
+        }
     }
 
     static func help(waiting: Int, proposals: Int, flagged: Int) -> String {

@@ -24,8 +24,15 @@ the interface stays out of the way, and power comes from a few well-made primiti
 rather than from more panels, settings or modes. When adding something, prefer removing or merging
 over piling on.
 
-⌘N (or the pencil at top left) opens a blank post ready for typing. Click the post title in the
-toolbar to search and switch between all posts in the vault. Tabs: Core, Outline, Body, Title, Blurb.
+⌘N (File › New Post) opens a blank post ready for typing. Click the post title in the toolbar to
+search and switch between all posts in the vault. Tabs: Core, Outline, Body, Title, Blurb. Next to
+the tabs: Open in Obsidian and Copy for Substack.
+
+The side panel has two views, switched by the two buttons at the top right (click the one showing to
+hide the panel; ⌘I too). **Review** starts with a row of **actions**, one icon per thing Claude can do
+with the current tab (hover for its name), then lists what's waiting on you. **History** lists the
+tab's saved versions: pick one to see what changed since, and restore it.
+
 The Title tab edits the body's first-line `# H1`, so post.md stays a complete post. Every tab is always editable: click and type. Claude's
 feedback shows as dotted underlines and pending edits as soft red highlights (hover for the
 suggestion); click one to see it in the side panel. Untouched new posts are discarded when you move on.
@@ -89,7 +96,7 @@ Feedback can carry a tag: **Out of scope** (a detour that could be its own post,
 **Voice** (doesn't sound like you, judged against voice.md) or **Claim** (a fact that's wrong,
 disputed or unverifiable, with the sources Claude found).
 
-Each item also records where it came from: a ✦ action (Feedback, Audience feedback, Ideas, Suggest
+Each item also records where it came from: an action (Feedback, Audience feedback, Ideas, Suggest
 titles, Polish, Simplify, Check claims, Find sources), **Is it ready?**, the sync check, the seam fix after an extract, a
 discussion, or **Suggest fixes**. Hover an item to see its kind and source. Polish and Simplify only
 ever produce edits.
@@ -103,7 +110,7 @@ dismissed and the feedback is done. Click the wand again for three different one
 Claude normally works offline: it sees only your post and context. Two actions on the Body search
 the web, and are slower for it (around half a minute, sometimes more):
 
-- **Check Claims** (✦ menu, ⇧⌘K; the whole body, or the selection) checks numbers, dates, quotes and
+- **Check Claims** (actions, ⇧⌘K; the whole body, or the selection) checks numbers, dates, quotes and
   named facts, never your opinions or experience. A claim that's wrong, disputed or unverifiable
   becomes **Claim** feedback with its sources; one that's right but unlinked gets an edit that adds
   an inline link, `[phrase](url)`, without changing your words. Everything fine: nothing to review.
@@ -154,7 +161,7 @@ for the list:
 | Length | Within the persona's range, if one is set |
 
 Claude's judgments go out of date when the text they judged changes significantly. **Is it ready?**
-(✨ menu, ⇧⌘R) asks Claude, as your editor, for a verdict: it re-checks delivery and voice and names at
+(actions, ⇧⌘R) asks Claude, as your editor, for a verdict: it re-checks delivery and voice and names at
 most three things in the way, as ordinary feedback you can flag or dismiss. When the post is ready, it
 says so.
 
@@ -167,7 +174,7 @@ Edits made in Obsidian are picked up live. Pending AI edits whose text you've ch
 
 ## Publishing
 
-**Copy for Substack** (clipboard button next to Open in Obsidian, ⇧⌘C) copies the body as formatted
+**Copy for Substack** (clipboard button next to the tabs, ⇧⌘C) copies the body as formatted
 text, without the `# H1`: paste it into Substack's editor. On the Title tab it copies just the title, for Substack's title
 field. Every line becomes its own paragraph, as if you'd pressed Return in Substack.
 Headings, bold, italic, links, lists, quotes, code and images come through. Obsidian links become
@@ -183,7 +190,7 @@ text (you'll get a warning). Substack has no publishing API; this is the reliabl
 | ⇧⌘R | Is it ready? |
 | ⇧⌘K | Check claims |
 | ⇧⌘M | Flag / unflag the selected item |
-| ⌘I | Toggle items drawer |
+| ⌘I | Hide / show the side panel |
 | ⇧⌘E | Open current tab in Obsidian |
 | ⇧⌘C | Copy for Substack |
 | ⌘N / ⌘O | New / open post |

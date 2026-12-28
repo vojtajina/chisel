@@ -3,6 +3,10 @@ import Observation
 import SwiftUI
 import WriterCore
 
+enum SidebarTab: Hashable {
+    case review, history
+}
+
 @MainActor @Observable
 final class AppModel {
     // Settings (persisted in UserDefaults)
@@ -24,7 +28,9 @@ final class AppModel {
             if let doc { Task { await doc.checkSync() } }
         }
     }
-    var showItems = false
+    /// The side panel: Claude's actions and what's waiting (Review), or the tab's saved versions (History).
+    var showItems = true
+    var sidebarTab: SidebarTab = .review
     var selectedItemId: String?
     /// Bumped to ask the editor to scroll to the selected item's text (again, even if already selected).
     var revealRequest = 0
@@ -227,7 +233,7 @@ final class AppModel {
         let d = PostDocument(paths: PostPaths(folder: folder), store: store, git: git, runner: runner)
         d.onNewItems = { [weak self] a in
             guard let self else { return }
-            if self.artifact == a { self.showItems = true }
+            if self.artifact == a { self.showReview() }
         }
         d.autoNames = true
         d.autoSync = true
@@ -297,13 +303,14 @@ final class AppModel {
         let a = artifact
         let selection = action.usesSelection ? editorSelection : nil
         if action == .sources && selection == nil { return }
-        showItems = true  // results land in the side panel; open it right away
+        showReview()  // results land in the side panel; open it right away
         Task { await doc.run(action, on: a, selection: selection) }
     }
 
     /// "Is it ready?": Claude's editor verdict on the whole post.
     func checkReadiness() {
         guard let doc else { return }
+        showReview()
         Task { await doc.checkReadiness() }
     }
 
@@ -321,7 +328,12 @@ final class AppModel {
 
     func select(_ itemId: String?) {
         selectedItemId = itemId
-        if itemId != nil { showItems = true }
+        if itemId != nil { showReview() }
+    }
+
+    func showReview() {
+        showItems = true
+        sidebarTab = .review
     }
 
     /// Selects an item from the side panel and brings its text into view, switching tabs if needed.

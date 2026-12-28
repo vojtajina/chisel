@@ -1,13 +1,21 @@
 import SwiftUI
 import WriterCore
 
-/// What's waiting on the author for this artifact. Resolved items leave the list (history keeps them).
+/// The side panel: Review (Claude's actions and what's waiting on the author) or History (saved versions).
 struct ItemsDrawer: View {
     @Environment(AppModel.self) private var model
     let doc: PostDocument
     let artifact: Artifact
 
     var body: some View {
+        switch model.sidebarTab {
+        case .review: review
+        case .history: HistoryPanel(doc: doc, artifact: artifact)
+        }
+    }
+
+    @ViewBuilder
+    private var review: some View {
         // What the author flagged as must-fix comes first.
         let shown = doc.topLevelItems(artifact).filter(\.isActive)
             .sorted { ($0.isFlagged ? 0 : 1, $0.createdAt) < ($1.isFlagged ? 0 : 1, $1.createdAt) }
@@ -15,8 +23,17 @@ struct ItemsDrawer: View {
         let busy = doc.isBusy(artifact) || (artifact == .post && doc.isBusy(key: "ready"))
         let searching = AIAction.allCases.contains { $0.usesWeb && doc.isBusy(key: "\($0.rawValue).\(artifact.rawValue)") }
         VStack(spacing: 0) {
-            header(shown: shown, flagged: flagged, busy: busy, searching: searching)
+            HStack(spacing: 0) {
+                ActionsBar(doc: doc, artifact: artifact)
+                clear(shown: shown, flagged: flagged)
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 36)
             Divider()
+            if busy || doc.isBusy(key: "sync") {
+                status(busy: busy, searching: searching)
+                Divider()
+            }
 
             if shown.isEmpty {
                 Spacer()
@@ -24,7 +41,7 @@ struct ItemsDrawer: View {
                     Text("Nothing to review")
                         .font(Theme.font)
                         .foregroundStyle(.secondary)
-                    Text("Ask Claude with ✦, or ask anything below.")
+                    Text("Pick an action above, or ask anything below.")
                         .font(Theme.small)
                         .foregroundStyle(.tertiary)
                         .padding(.top, 2)
@@ -54,36 +71,78 @@ struct ItemsDrawer: View {
         .animation(.snappy(duration: 0.2), value: shown.map(\.id))
     }
 
-    private func header(shown: [Item], flagged: Int, busy: Bool, searching: Bool) -> some View {
+    /// Shown only while Claude is working, so the list keeps the space otherwise.
+    private func status(busy: Bool, searching: Bool) -> some View {
         HStack(spacing: 8) {
-            if busy || doc.isBusy(key: "sync") {
-                ProgressView().controlSize(.small)
-                Text(searching ? "Searching the web… this can take a minute"
-                     : busy ? "Claude is reading…" : "Checking the parts still fit…")
-                    .lineLimit(1)
-            } else if !shown.isEmpty {
-                Text("\(shown.count) to review" + (flagged > 0 ? " · \(flagged) flagged" : ""))
-            }
+            ProgressView().controlSize(.small)
+            Text(searching ? "Searching the web… this can take a minute"
+                 : busy ? "Claude is reading…" : "Checking the parts still fit…")
+                .lineLimit(1)
             Spacer()
-            if flagged > 0 && flagged < shown.count {
-                Menu("Clear") {
-                    Button("Clear Unflagged") { doc.clearItems(artifact, keepFlagged: true) }
-                    Button("Clear All") { doc.clearItems(artifact) }
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help("Remove feedback, ideas and edits on this \(artifact.longLabel)")
-            } else if !shown.isEmpty {
-                Button("Clear All") { doc.clearItems(artifact) }
-                    .buttonStyle(.borderless)
-                    .help("Remove all feedback, ideas and edits on this \(artifact.longLabel)")
-            }
         }
         .font(Theme.small)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 14)
-        .frame(height: 36)
+        .frame(height: 30)
+    }
+
+    /// Clears what's waiting on this tab; with flags among them, offers to keep the flagged ones.
+    @ViewBuilder
+    private func clear(shown: [Item], flagged: Int) -> some View {
+        let count = "\(shown.count) to review" + (flagged > 0 ? ", \(flagged) flagged" : "")
+        if flagged > 0 && flagged < shown.count {
+            Menu {
+                Button("Clear Unflagged") { doc.clearItems(artifact, keepFlagged: true) }
+                Button("Clear All") { doc.clearItems(artifact) }
+            } label: {
+                Image(systemName: "trash").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .frame(width: 26, height: 22)
+            .help("\(count). Clear…")
+        } else if !shown.isEmpty {
+            IconButton("trash") { doc.clearItems(artifact) }
+                .help("\(count). Clear all")
+        }
+    }
+}
+
+/// Claude's actions for this tab as one row of icons: everything one click away, taking one line.
+/// Hover for what each does; actions that support it work on the selected text.
+struct ActionsBar: View {
+    @Environment(AppModel.self) private var model
+    let doc: PostDocument
+    let artifact: Artifact
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(AIAction.allCases.filter { $0.applies(to: artifact) }, id: \.self) { action in
+                let label = (model.editorSelection != nil ? action.selectionLabel : nil) ?? action.label(for: artifact)
+                let needsSelection = action == .sources && model.editorSelection == nil
+                button(action.icon, label: needsSelection ? "\(label): select a passage first" : label,
+                       shortcut: action.shortcut, busy: doc.isBusy(key: "\(action.rawValue).\(artifact.rawValue)")) {
+                    model.run(action)
+                }
+                .disabled(needsSelection)
+            }
+            button("flag.checkered", label: "Is It Ready? Claude's verdict as your editor", shortcut: "⇧⌘R",
+                   busy: doc.isBusy(key: "ready")) { model.checkReadiness() }
+            Spacer()
+        }
+    }
+
+    @ViewBuilder
+    private func button(_ icon: String, label: String, shortcut: String?, busy: Bool,
+                        action: @escaping () -> Void) -> some View {
+        if busy {
+            ProgressView().controlSize(.mini).frame(width: 26, height: 22)
+                .help("\(label): Claude is working on it")
+        } else {
+            IconButton(icon, action: action)
+                .help(shortcut.map { "\(label) (\($0))" } ?? label)
+        }
     }
 }
 

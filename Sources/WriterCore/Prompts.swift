@@ -27,6 +27,33 @@ public enum AIAction: String, CaseIterable, Sendable {
         }
     }
 
+    /// SF Symbol for the actions bar.
+    public var icon: String {
+        switch self {
+        case .feedback: "megaphone"  // the critique, said out loud
+        case .audience: "person.2"
+        case .ideas: "lightbulb"
+        case .titles: "textformat"
+        case .polish: "paintbrush.pointed"  // finishing touches
+        case .simplify: "scissors"
+        case .claims: "checkmark.shield"
+        case .sources: "link.badge.plus"
+        }
+    }
+
+    /// Its keyboard shortcut, as shown in the Post menu.
+    public var shortcut: String? {
+        switch self {
+        case .feedback: "⇧⌘F"
+        case .audience: "⇧⌘A"
+        case .ideas: "⇧⌘I"
+        case .titles: "⇧⌘T"
+        case .polish: "⇧⌘P"
+        case .claims: "⇧⌘K"
+        case .simplify, .sources: nil
+        }
+    }
+
     /// The menu label when text is selected in the editor.
     public var selectionLabel: String? {
         switch self {

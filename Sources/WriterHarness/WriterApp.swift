@@ -94,7 +94,7 @@ struct AppCommands: Commands {
             Button("Copy for Substack") { model.copyForSubstack() }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.doc?.isEmpty(.post) ?? true)
-            Button("Show Items") { model.showItems.toggle() }
+            Button(model.showItems ? "Hide Sidebar" : "Show Sidebar") { model.showItems.toggle() }
                 .keyboardShortcut("i")
         }
         CommandGroup(after: .help) {

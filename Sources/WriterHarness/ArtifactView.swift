@@ -268,7 +268,7 @@ struct ReadinessPopover: View {
             case .flagged where r.state == .fail:
                 Button("Show flagged") { showFlagged() }
             case .voice where r.state == .fail:
-                Button("Show passages") { model.artifact = .post; model.showItems = true }
+                Button("Show passages") { model.artifact = .post; model.showReview() }
             case .voice where r.state == .off:
                 Button("Edit voice.md") {
                     if let s = model.store { s.ensureContextFiles(); model.openInObsidian(s.voiceURL) }
