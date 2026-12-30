@@ -204,7 +204,7 @@ struct ReadinessPopover: View {
                 } else {
                     Button("Is It Ready?") { model.checkReadiness() }
                         .controlSize(.small)
-                        .help("Ask Claude, as your editor, whether this can ship (⇧⌘R)")
+                        .help("Ask the AI, as your editor, whether this can ship (⇧⌘R)")
                 }
             }
             .padding(12)

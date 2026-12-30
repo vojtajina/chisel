@@ -46,7 +46,7 @@ struct ThreadView: View {
                 switch entry {
                 case .message(let m):
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(m.role == .author ? "You" : "Claude")
+                        Text(m.role == .author ? "You" : "AI")
                             .font(Theme.small.weight(.medium))
                             .foregroundStyle(.secondary)
                         Text(m.text)
@@ -64,7 +64,7 @@ struct ThreadView: View {
             if busy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
-                    Text("Claude is thinking…").font(Theme.small).foregroundStyle(.secondary)
+                    Text("Thinking…").font(Theme.small).foregroundStyle(.secondary)
                 }
             }
 

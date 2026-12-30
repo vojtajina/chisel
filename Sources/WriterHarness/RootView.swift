@@ -117,7 +117,7 @@ struct SettingsView: View {
                 }
             }
             TextField("Writing folder", text: $model.writingFolder)
-            TextField("claude CLI", text: $model.claudePath)
+            TextField("Agent CLI", text: $model.claudePath)
             TextField("Model", text: $model.claudeModel, prompt: Text("default"))
             LabeledContent("History") {
                 if model.git != nil {

@@ -380,7 +380,7 @@ public final class PostDocument {
                     audience: store.audienceText(), items: items)
     }
 
-    /// `selection`: an exact passage of the artifact to limit the action to (used by simplify).
+    /// `selection`: an exact passage of the artifact to limit the action to.
     public func run(_ action: AIAction, on artifact: Artifact, selection: String? = nil) async {
         let key = "\(action.rawValue).\(artifact.rawValue)"
         guard !busy.contains(key) else { return }
@@ -400,7 +400,7 @@ public final class PostDocument {
             let new = makeItems(proposed, defaultArtifact: artifact, parentId: nil, source: ItemSource(action))
             items.append(contentsOf: new)
             save(message: "items: \(action.rawValue) on \(artifact.rawValue) (\(new.count))")
-            if new.isEmpty { lastError = "Claude had nothing to add." } else { onNewItems?(artifact) }
+            if new.isEmpty { lastError = "Nothing to add." } else { onNewItems?(artifact) }
         } catch {
             lastError = error.localizedDescription
         }
@@ -749,7 +749,7 @@ public final class PostDocument {
                 .filter { $0.status == .open }.prefix(Self.fixCount)
             items.append(contentsOf: new)
             save(message: "\(item.artifact.rawValue): fixes for \(Self.short(item.text)) (\(new.count))")
-            if new.isEmpty { lastError = "Claude couldn't turn that into a concrete edit. Try discussing it." }
+            if new.isEmpty { lastError = "Couldn't turn that into a concrete edit. Try discussing it." }
         } catch {
             lastError = error.localizedDescription
             save(message: "items: fixes failed")
@@ -855,7 +855,7 @@ public final class PostDocument {
             guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
             items.replaceSubrange(idx...idx, with: new)
             save(message: "items: regenerate edit")
-            if new.isEmpty { lastError = "Claude thinks that edit is no longer needed." }
+            if new.isEmpty { lastError = "That edit no longer seems needed." }
         } catch {
             lastError = error.localizedDescription
         }

@@ -1,6 +1,7 @@
 import Foundation
 
 public struct ThreadMessage: Hashable, Sendable, Identifiable {
+    /// Raw values are the on-disk thread headings; the UI labels the AI side "AI".
     public enum Role: String, Sendable { case author = "You", claude = "Claude" }
     public var role: Role
     public var text: String

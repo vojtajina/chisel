@@ -375,6 +375,21 @@ struct FakeClaude {
         #expect(doc.items.count == 1 && doc.items[0].source == .sources)
     }
 
+    @Test func actionsFocusOnTheSelection() async throws {
+        let doc = try makeDoc(post: "Walking is good. I walk every day.")
+        for action in [AIAction.feedback, .audience, .polish, .ideas] {
+            fake.respond(#"{"items":[]}"#)
+            await doc.run(action, on: .post, selection: "I walk every day.")
+            #expect(fake.lastPrompt.contains("Limit this to this passage") &&
+                    fake.lastPrompt.contains("<passage>\nI walk every day.\n</passage>"), "\(action)")
+        }
+        await doc.run(.feedback, on: .post)
+        #expect(!fake.lastPrompt.contains("Limit this to this passage") && fake.lastPrompt.contains("overall verdict"))
+        // Titles and whole-part ideas always look at everything.
+        #expect(!AIAction.titles.usesSelection(on: .post) && !AIAction.ideas.usesSelection(on: .core))
+        #expect(AIAction.ideas.usesSelection(on: .post) && AIAction.polish.selectionLabel(for: .core) == "Polish Selection")
+    }
+
     @Test func fixesAreAlternativesForFeedback() async throws {
         let doc = try makeDoc(post: "Walking is good. I walk every day. Mostly at night.")
         fake.respond(#"{"items":[{"kind":"feedback","tag":"voice","text":"Too vague","anchor":"Walking is good."}]}"#)

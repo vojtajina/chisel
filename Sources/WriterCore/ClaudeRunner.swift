@@ -134,7 +134,7 @@ public struct ClaudeRunner: Sendable {
         do {
             return (session, try JSONCoding.decoder.decode(type, from: payload))
         } catch {
-            throw ClaudeError(message: "Couldn't parse Claude's answer: \(error)")
+            throw ClaudeError(message: "Couldn't parse the AI's answer: \(error)")
         }
     }
 

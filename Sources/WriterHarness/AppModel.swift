@@ -301,7 +301,7 @@ final class AppModel {
     func run(_ action: AIAction) {
         guard let doc, action.applies(to: artifact) else { return }
         let a = artifact
-        let selection = action.usesSelection ? editorSelection : nil
+        let selection = action.usesSelection(on: a) ? editorSelection : nil
         if action == .sources && selection == nil { return }
         showReview()  // results land in the side panel; open it right away
         Task { await doc.run(action, on: a, selection: selection) }

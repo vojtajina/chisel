@@ -76,7 +76,7 @@ struct ItemsDrawer: View {
         HStack(spacing: 8) {
             ProgressView().controlSize(.small)
             Text(searching ? "Searching the web… this can take a minute"
-                 : busy ? "Claude is reading…" : "Checking the parts still fit…")
+                 : busy ? "Reading…" : "Checking the parts still fit…")
                 .lineLimit(1)
             Spacer()
         }
@@ -119,7 +119,7 @@ struct ActionsBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(AIAction.allCases.filter { $0.applies(to: artifact) }, id: \.self) { action in
-                let label = (model.editorSelection != nil ? action.selectionLabel : nil) ?? action.label(for: artifact)
+                let label = (model.editorSelection != nil ? action.selectionLabel(for: artifact) : nil) ?? action.label(for: artifact)
                 let needsSelection = action == .sources && model.editorSelection == nil
                 button(action.icon, label: needsSelection ? "\(label): select a passage first" : label,
                        shortcut: action.shortcut, busy: doc.isBusy(key: "\(action.rawValue).\(artifact.rawValue)")) {
@@ -127,7 +127,7 @@ struct ActionsBar: View {
                 }
                 .disabled(needsSelection)
             }
-            button("flag.checkered", label: "Is It Ready? Claude's verdict as your editor", shortcut: "⇧⌘R",
+            button("flag.checkered", label: "Is It Ready? The AI's verdict as your editor", shortcut: "⇧⌘R",
                    busy: doc.isBusy(key: "ready")) { model.checkReadiness() }
             Spacer()
         }
@@ -138,7 +138,7 @@ struct ActionsBar: View {
                         action: @escaping () -> Void) -> some View {
         if busy {
             ProgressView().controlSize(.mini).frame(width: 26, height: 22)
-                .help("\(label): Claude is working on it")
+                .help("\(label): working on it")
         } else {
             IconButton(icon, action: action)
                 .help(shortcut.map { "\(label) (\($0))" } ?? label)
@@ -248,7 +248,7 @@ struct ItemRow: View {
 
             if rejecting {
                 HStack(spacing: 6) {
-                    TextField("Why not? (optional, Claude will remember)", text: $reason)
+                    TextField("Why not? (optional, the AI will remember)", text: $reason)
                         .textFieldStyle(.roundedBorder)
                         .font(Theme.font)
                         .onSubmit(confirmReject)
@@ -360,7 +360,7 @@ struct ItemRow: View {
                     ProgressView().controlSize(.mini).frame(width: 26, height: 22)
                 } else {
                     IconButton("arrow.clockwise") { Task { await doc.regenerate(item.id) } }
-                        .help("Ask Claude again against the current text")
+                        .help("Ask again against the current text")
                 }
                 IconButton("xmark") { doc.reject(item.id, reason: "outdated") }.help("Dismiss")
             case .done, .rejected:
@@ -390,7 +390,7 @@ struct ItemRow: View {
 
     private var rejectButton: some View {
         IconButton("xmark") { rejecting.toggle() }
-            .help("Not useful: tell Claude why (optional)")
+            .help("Not useful: say why (optional)")
     }
 
     @ViewBuilder
@@ -399,7 +399,7 @@ struct ItemRow: View {
             IconButton(item.threadId == nil ? "bubble.left" : "bubble.left.fill") {
                 withAnimation(.snappy) { expanded.toggle() }
             }
-            .help(expanded ? "Hide discussion" : (item.threadId == nil ? "Discuss with Claude" : "Show discussion"))
+            .help(expanded ? "Hide discussion" : (item.threadId == nil ? "Discuss" : "Show discussion"))
         }
     }
 

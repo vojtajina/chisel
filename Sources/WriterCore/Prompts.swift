@@ -13,8 +13,15 @@ public enum AIAction: String, CaseIterable, Sendable {
     /// Searches the web; much slower than the rest.
     public var usesWeb: Bool { self == .claims || self == .sources }
 
-    /// Works on the passage selected in the editor, if any (`sources` needs one).
-    public var usesSelection: Bool { self == .simplify || usesWeb }
+    /// Works on the passage selected in the editor, if any (`sources` needs one). Titles, and ideas
+    /// for a whole part (core, outline, blurb), always look at everything.
+    public func usesSelection(on artifact: Artifact) -> Bool {
+        switch self {
+        case .titles: false
+        case .ideas: artifact == .post
+        default: true
+        }
+    }
 
     /// What this action may produce: Polish and Simplify only edits; the web actions only links and
     /// claim feedback.
@@ -54,13 +61,18 @@ public enum AIAction: String, CaseIterable, Sendable {
         }
     }
 
-    /// The menu label when text is selected in the editor.
-    public var selectionLabel: String? {
-        switch self {
+    /// The label when text is selected in the editor.
+    public func selectionLabel(for artifact: Artifact) -> String? {
+        guard usesSelection(on: artifact) else { return nil }
+        return switch self {
+        case .feedback: "Feedback on Selection"
+        case .audience: "Audience Feedback on Selection"
+        case .ideas: "Ideas for Selection"
+        case .polish: "Polish Selection"
         case .simplify: "Simplify Selection"
         case .claims: "Check Claims in Selection"
         case .sources: "Find Sources for Selection"
-        default: nil
+        case .titles: nil
         }
     }
 
@@ -251,7 +263,27 @@ public enum Prompts {
     // MARK: Tasks
 
     public static func task(_ action: AIAction, _ artifact: Artifact, selection: String? = nil) -> String {
+        let task = baseTask(action, artifact, selection: selection)
+        guard let selection, [.feedback, .audience, .ideas, .polish].contains(action) else { return task }
+        return task + """
+
+        Limit this to this passage of the \(artifact.longLabel), which the author selected:
+        <passage>
+        \(selection)
+        </passage>
+        Read the rest only as context. Every item must be about the passage and anchored inside it; \
+        leave everything outside it untouched. Scale the number of items down to fit a short passage.
+        """
+    }
+
+    static func baseTask(_ action: AIAction, _ artifact: Artifact, selection: String?) -> String {
         switch (action, artifact) {
+        case (.feedback, .post) where selection != nil:
+            return """
+            Give feedback on a passage of the post: does it serve the core message, is it clear, does it \
+            earn its place, would this audience follow it? 1–4 feedback items targeting "post"; no edits.
+            \(scopeRule)
+            """
         case (.feedback, .post):
             return """
             Give feedback on the post. The first item must be your overall verdict: is there something \
